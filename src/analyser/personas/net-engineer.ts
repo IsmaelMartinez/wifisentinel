@@ -26,8 +26,13 @@ export function analyseAsNetEngineer(
   const insights: Insight[] = [];
 
   // --- Signal quality ---
+  // Noise 0 means the platform reported no noise floor (Linux, Android):
+  // the stored SNR of 0 is then "unknown", not "terrible".
   const snr = result.wifi.snr;
-  if (snr < 10) {
+  const hasSnr = result.wifi.signal !== 0 && result.wifi.noise !== 0;
+  if (!hasSnr) {
+    // No finding: SNR cannot be judged without a noise reading.
+  } else if (snr < 10) {
     insights.push({
       id: "ne-poor-snr",
       title: "Poor signal-to-noise ratio will severely impact throughput",
