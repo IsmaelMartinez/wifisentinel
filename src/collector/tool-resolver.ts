@@ -76,7 +76,18 @@ export function toolChains(platform: Platform): ToolChain[] {
         { name: "tcpdump", tier: "fallback" },
       ],
     },
-    { capability: "hostDiscovery", candidates: [{ name: "arp", tier: "minimal" }] },
+    {
+      capability: "hostDiscovery",
+      // Linux reads the neighbour table with iproute2; net-tools' arp is
+      // often not installed on current distributions.
+      candidates:
+        platform === "darwin"
+          ? [{ name: "arp", tier: "minimal" }]
+          : [
+              { name: "ip", tier: "minimal" },
+              { name: "arp", tier: "minimal" },
+            ],
+    },
     { capability: "portScanning", candidates: [{ name: "nc", tier: "minimal" }] },
     { capability: "traceroute", candidates: [{ name: "traceroute", tier: "minimal" }] },
   ];

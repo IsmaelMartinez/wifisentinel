@@ -1,6 +1,7 @@
 import { runAsync } from "../exec.js";
 import type { NetworkScanResult } from "../schema/scan-result.js";
-import { bin } from "../platform/commands.js";
+import { bin, currentPlatform } from "../platform/commands.js";
+import { splitSsAddr } from "../platform/netstat.js";
 import { mapLimit, sleep } from "../util.js";
 
 const COMMON_PORTS: number[] = [
@@ -50,6 +51,8 @@ interface LsofEntry {
   port: number;
   process: string;
   bindAddress: string;
+  /** Interface scope of an `addr%iface` bind (Linux `ss`). */
+  iface?: string;
 }
 
 export function parseLsofOutput(output: string): LsofEntry[] {
@@ -72,6 +75,34 @@ export function parseLsofOutput(output: string): LsofEntry[] {
   return entries;
 }
 
+/**
+ * Parse `ss -Hltnp` listeners. Without root, `-p` only names the user's own
+ * processes; other sockets (e.g. a root-owned RDP daemon) are still listed,
+ * which `lsof` as a normal user cannot do.
+ *   LISTEN 0 10 *:3389 *:*
+ *   LISTEN 0 10 *:3390 *:* users:(("gnome-remote-de",pid=5600,fd=15))
+ *   LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*
+ */
+export function parseSsListeners(output: string): LsofEntry[] {
+  const entries: LsofEntry[] = [];
+  for (const line of output.split("\n")) {
+    const cols = line.trim().split(/\s+/);
+    if (cols.length < 5 || cols[0] !== "LISTEN") continue;
+    const local = splitSsAddr(cols[3]);
+    if (!local) continue;
+    const port = parseInt(local.port, 10);
+    if (isNaN(port)) continue;
+    const proc = line.match(/users:\(\("([^"]+)"/)?.[1] ?? "unknown";
+    entries.push({
+      port,
+      process: proc,
+      bindAddress: local.addr,
+      ...(local.iface ? { iface: local.iface } : {}),
+    });
+  }
+  return entries;
+}
+
 function deduplicateLsof(entries: LsofEntry[]): LsofEntry[] {
   const seen = new Set<string>();
   const result: LsofEntry[] = [];
@@ -85,9 +116,26 @@ function deduplicateLsof(entries: LsofEntry[]): LsofEntry[] {
   return result;
 }
 
-function isExposedToNetwork(bindAddress: string): boolean {
-  // Exposed if bound to wildcard or 0.0.0.0, not just loopback
-  return bindAddress === "*" || bindAddress === "0.0.0.0" || bindAddress === "::";
+/** Interfaces that do not face the local network (loopback, VPN tunnels). */
+const NON_LAN_IFACE = /^(lo|tun\d+|tap\d+|wg\d+|tailscale\d*|docker\d*|br-\S+|veth\S+|virbr\d*)$/;
+
+export function isExposedToNetwork(bindAddress: string, iface?: string): boolean {
+  // An interface-scoped wildcard (`*%tailscale0`) is only as exposed as the interface.
+  if (iface && NON_LAN_IFACE.test(iface)) return false;
+  // Exposed if bound to a wildcard, not just loopback
+  return bindAddress === "*" || bindAddress === "0.0.0.0" || bindAddress === "::" || bindAddress === "[::]";
+}
+
+/**
+ * Local listeners. Linux uses `ss`, which sees every socket without root,
+ * and falls back to lsof; macOS uses lsof.
+ */
+async function listLocalListeners(): Promise<LsofEntry[]> {
+  if (currentPlatform() === "linux") {
+    const ss = await runAsync("ss", ["-Hltnp"], 15_000);
+    if (ss.exitCode === 0) return parseSsListeners(ss.stdout);
+  }
+  return parseLsofOutput((await runAsync(bin("lsof"), ["-i", "-P", "-n"], 15_000)).stdout);
 }
 
 export function shuffle<T>(arr: T[]): T[] {
@@ -118,13 +166,13 @@ export async function scanPorts(
     (options.stealth ? shuffle([...COMMON_PORTS]) : COMMON_PORTS).map((port) => ({ ip: host.ip, port })),
   );
 
-  const [results, lsofResult] = await Promise.all([
+  const [results, listeners] = await Promise.all([
     mapLimit(probes, options.stealth ? 1 : PORT_PROBE_CONCURRENCY, async ({ ip, port }) => {
       if (options.stealth) await sleep(200 + Math.random() * 300);
       return { ip, result: await scanHostPort(ip, port) };
     }),
-    // 2. Discover local listening services via lsof
-    runAsync(bin("lsof"), ["-i", "-P", "-n"], 15_000),
+    // 2. Discover local listening services
+    listLocalListeners(),
   ]);
 
   // Only open ports are reported; closed probes are not findings.
@@ -133,7 +181,7 @@ export async function scanPorts(
     hostPorts.set(host.ip, openPortsOnly(results.filter((r) => r.ip === host.ip).map((r) => r.result)));
   }
 
-  const lsofEntries = deduplicateLsof(parseLsofOutput(lsofResult.stdout));
+  const lsofEntries = deduplicateLsof(listeners);
 
   const localServices: NetworkScanResult["localServices"] = lsofEntries
     .filter((e) => e.port > 0)
@@ -141,7 +189,7 @@ export async function scanPorts(
       port: e.port,
       process: e.process,
       bindAddress: e.bindAddress,
-      exposedToNetwork: isExposedToNetwork(e.bindAddress),
+      exposedToNetwork: isExposedToNetwork(e.bindAddress, e.iface),
     }));
 
   return { hostPorts, localServices };
