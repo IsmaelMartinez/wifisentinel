@@ -94,8 +94,9 @@ async function testHijack(server: string, stealth = false): Promise<"clean" | "i
 }
 
 /**
- * Detect DNS-over-HTTPS or DNS-over-TLS by checking if the resolver
- * is a known DoH/DoT provider.
+ * macOS heuristic only: guess DoH/DoT from well-known resolver IPs. Talking
+ * to one of these over port 53 is still plaintext, so this is a hint, not a
+ * measurement; Linux reads the real setting from systemd-resolved instead.
  */
 function detectDohDot(servers: string[]): boolean {
   const dohDotProviders = new Set([
@@ -108,6 +109,63 @@ function detectDohDot(servers: string[]): boolean {
     "2001:4860:4860::8888",
   ]);
   return servers.some((s) => dohDotProviders.has(s));
+}
+
+type EncryptionMode = "enforced" | "opportunistic" | "off";
+const MODE_RANK: Record<EncryptionMode, number> = { off: 0, opportunistic: 1, enforced: 2 };
+
+export interface ResolvedDnsStatus {
+  /** Upstream servers in use, current server first, without #SNI/%iface. */
+  servers: string[];
+  /** Weakest DNS-over-TLS mode among the scopes that carry queries. */
+  mode: EncryptionMode;
+}
+
+function cleanServer(raw: string): string {
+  return raw.replace(/#.*$/, "").replace(/%.*$/, "");
+}
+
+/**
+ * Parse `resolvectl status`. Each section (Global, Link N (iface)) carries a
+ * Protocols line, where systemd >= 247 prints `-DNSOverTLS`, `+DNSOverTLS`
+ * or `+DNSOverTLS=opportunistic` (older releases: `DNSOverTLS setting: x`).
+ * Queries go to the global servers and to links with `+DefaultRoute`, so
+ * the reported mode is the weakest among those that have servers. Returns
+ * null when no section carries servers (resolved not in use).
+ */
+export function parseResolvectlStatus(output: string): ResolvedDnsStatus | null {
+  const sections = output.split(/\n(?=(?:Global|Link \d+)\b)/);
+  const servers: string[] = [];
+  let mode: EncryptionMode | null = null;
+
+  for (const section of sections) {
+    const isGlobal = /^Global\b/.test(section);
+    const isLink = /^Link \d+/.test(section);
+    if (!isGlobal && !isLink) continue;
+
+    const listed = section.match(/^\s*DNS Servers?:\s*(.+)$/m)?.[1].trim().split(/\s+/) ?? [];
+    if (listed.length === 0) continue;
+    // A link without +DefaultRoute only answers its own routing domains.
+    if (isLink && !/\+DefaultRoute/.test(section)) continue;
+
+    let sectionMode: EncryptionMode = "off";
+    const flag = section.match(/([+-])DNSOverTLS(?:=(\w+))?/);
+    const legacy = section.match(/DNSOverTLS setting:\s*(\S+)/i)?.[1];
+    if (flag) {
+      sectionMode = flag[1] === "-" ? "off" : flag[2] === "opportunistic" ? "opportunistic" : "enforced";
+    } else if (legacy) {
+      sectionMode = legacy === "yes" ? "enforced" : legacy === "opportunistic" ? "opportunistic" : "off";
+    }
+    mode = mode === null || MODE_RANK[sectionMode] < MODE_RANK[mode] ? sectionMode : mode;
+
+    const current = section.match(/^\s*Current DNS Server:\s*(\S+)/m)?.[1];
+    for (const raw of current ? [current, ...listed] : listed) {
+      const server = cleanServer(raw);
+      if (!servers.includes(server)) servers.push(server);
+    }
+  }
+
+  return mode === null ? null : { servers, mode };
 }
 
 /**
@@ -195,7 +253,21 @@ export async function scanDns(gateway: string, options: DnsScanOptions = {}): Pr
     }
   }
 
-  const dohDotEnabled = detectDohDot(servers);
+  // Linux: the system resolver is usually the systemd-resolved stub, which
+  // hides the real upstreams and their transport. Ask resolved directly;
+  // tests below still query the stub, which is what applications use.
+  let encryption: DnsResult["encryption"];
+  let upstreams: string[] | undefined;
+  if (process.platform === "linux") {
+    const status = await runAsync("resolvectl", ["status", "--no-pager"]);
+    const resolved = status.exitCode === 0 ? parseResolvectlStatus(status.stdout) : null;
+    if (resolved) {
+      encryption = { mode: resolved.mode, source: "systemd-resolved" };
+      if (resolved.servers.length > 0) upstreams = resolved.servers;
+    }
+  }
+  const dohDotEnabled = encryption ? encryption.mode === "enforced" : detectDohDot(servers);
+  const withEncryption = encryption ? { encryption } : {};
 
   // Step 2: Which DNS tool is available (resolved once by the tool resolver)
   const tool = options.tool ?? resolveCapability("dnsAudit")?.name ?? "none";
@@ -204,7 +276,7 @@ export async function scanDns(gateway: string, options: DnsScanOptions = {}): Pr
 
   if (!hasDig && !hasNslookup) {
     // Minimal: scutil --dns only
-    return { ...defaults, servers, dohDotEnabled };
+    return { ...defaults, servers: upstreams ?? servers, dohDotEnabled, ...withEncryption };
   }
 
   // Step 3: If no servers found yet and we have nslookup, try to get server from it
@@ -265,5 +337,5 @@ export async function scanDns(gateway: string, options: DnsScanOptions = {}): Pr
     }
   }
 
-  return { servers, anomalies, dnssecSupported, dohDotEnabled, hijackTestResult };
+  return { servers: upstreams ?? servers, anomalies, dnssecSupported, dohDotEnabled, ...withEncryption, hijackTestResult };
 }

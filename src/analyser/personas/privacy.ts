@@ -14,6 +14,7 @@ export const privacySpec: PersonaSpec = {
     "pr-weak-wifi-privacy": { key: "wifi-encryption", text: "Upgrade Wi-Fi encryption to WPA3 or use a VPN as a compensating control" },
     "pr-mac-not-randomised": { key: "mac-randomisation", text: "Enable MAC address randomisation to prevent cross-network tracking" },
     "pr-dns-not-encrypted": { key: "encrypted-dns", text: "Switch to encrypted DNS to hide browsing activity from observers" },
+    "pr-dns-opportunistic": { key: "encrypted-dns", text: "Enforce DNS over TLS so lookups are authenticated and never fall back to plaintext" },
     "pr-mdns-exposure": { key: "disable-mdns", text: "Disable mDNS to stop broadcasting device information" },
     "pr-vpn-inactive": { key: "vpn", text: "Activate VPN to encrypt traffic and prevent ISP observation" },
     "pr-unencrypted-traffic": { key: "enforce-tls", text: "Eliminate unencrypted traffic flows to prevent data exposure" },
@@ -58,7 +59,21 @@ export function analyseAsPrivacy(result: NetworkScanResult): PersonaAnalysis {
   }
 
   // --- DNS query visibility ---
-  if (!result.network.dns.dohDotEnabled) {
+  const dnsMode = result.network.dns.encryption?.mode;
+  if (!result.network.dns.dohDotEnabled && dnsMode === "opportunistic") {
+    insights.push({
+      id: "pr-dns-opportunistic",
+      title: "DNS encryption is opportunistic — it silently falls back to plaintext",
+      severity: "medium",
+      category: "data-leaks",
+      description: `The resolver tries DNS over TLS but does not authenticate the server and reverts to plaintext whenever TLS fails, so an on-path attacker can downgrade or intercept lookups without any error.`,
+      technicalDetail: `DNSOverTLS=opportunistic (${result.network.dns.encryption?.source}). DNS servers: ${result.network.dns.servers.join(", ")}.`,
+      recommendation:
+        "Set DNSOverTLS=yes with the provider's TLS name on each server (e.g. DNS=1.1.1.1#cloudflare-dns.com) so lookups are authenticated and never downgraded.",
+      affectedAssets: result.network.dns.servers,
+      references: ["CIS-W-4.3"],
+    });
+  } else if (!result.network.dns.dohDotEnabled) {
     insights.push({
       id: "pr-dns-not-encrypted",
       title:
@@ -66,7 +81,7 @@ export function analyseAsPrivacy(result: NetworkScanResult): PersonaAnalysis {
       severity: "high",
       category: "data-leaks",
       description: `Without encrypted DNS (DoH or DoT), every domain name lookup is visible in plaintext to anyone on the network path — including the ISP, network operator, and any attacker in a monitoring position. This creates a detailed log of browsing activity and application usage.`,
-      technicalDetail: `DoH/DoT: disabled. DNS servers: ${result.network.dns.servers.join(", ")}. DNSSEC: ${result.network.dns.dnssecSupported}.`,
+      technicalDetail: `DoH/DoT: disabled${result.network.dns.encryption ? ` (${result.network.dns.encryption.source}: DNSOverTLS=no)` : ""}. DNS servers: ${result.network.dns.servers.join(", ")}. DNSSEC: ${result.network.dns.dnssecSupported}.`,
       recommendation:
         "Enable DNS over HTTPS (DoH) or DNS over TLS (DoT) on the system resolver. Use a privacy-respecting DNS provider.",
       affectedAssets: result.network.dns.servers,
