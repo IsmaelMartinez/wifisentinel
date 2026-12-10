@@ -208,13 +208,42 @@ export function channelFromFrequency(freqMhz: number): number {
 }
 
 /**
- * NetworkManager reports signal as a 0-100 percentage derived linearly from
- * dBm clamped to [-90, -20] (`nl80211_xbm_to_percent`: pct = dBm + 120), so
- * the inverse is exact within that range. Stored signal fields are dBm.
+ * NetworkManager reports signal as a 0-100 percentage, from two different
+ * linear maps. The connected AP is refreshed from nl80211
+ * (`nl80211_xbm_to_percent`: dBm clamped to [-90, -20], pct = dBm + 120);
+ * scan-list entries come from wpa_supplicant (`nm_wifi_utils_level_to_quality`:
+ * dBm clamped to [-100, -40], pct = 100 - (-40 - dBm) / 0.6). Invert the
+ * right one so stored signal fields are dBm. NaN (no reading) stays 0.
  */
-export function nmcliPercentToDbm(percent: number): number {
-  if (!Number.isFinite(percent) || percent <= 0) return 0;
-  return Math.max(-90, Math.min(-20, Math.round(percent) - 120));
+export function nmcliPercentToDbm(percent: number, source: "link" | "scan" = "scan"): number {
+  if (!Number.isFinite(percent)) return 0;
+  const pct = Math.max(0, Math.min(100, Math.round(percent)));
+  if (source === "link") return Math.max(-90, pct - 120);
+  return Math.round(-40 - 0.6 * (100 - pct));
+}
+
+/**
+ * Negotiated tx bitrate in Mbit/s from NetworkManager's
+ * Device.Wireless.Bitrate (kbit/s) over D-Bus, readable without root. nmcli's
+ * RATE column is the AP's maximum advertised rate, not the link rate.
+ */
+export function parseBusctlBitrate(output: string): number {
+  const m = output.match(/^u\s+(\d+)/m);
+  return m ? Math.round(parseInt(m[1], 10) / 100) / 10 : 0;
+}
+
+async function nmLinkBitrate(iface: string): Promise<number> {
+  const dev = await runAsync("busctl", [
+    "call", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+    "org.freedesktop.NetworkManager", "GetDeviceByIpIface", "s", iface,
+  ]);
+  const path = dev.stdout.match(/^o\s+"([^"]+)"/m)?.[1];
+  if (dev.exitCode !== 0 || !path) return 0;
+  const rate = await runAsync("busctl", [
+    "get-property", "org.freedesktop.NetworkManager", path,
+    "org.freedesktop.NetworkManager.Device.Wireless", "Bitrate",
+  ]);
+  return rate.exitCode === 0 ? parseBusctlBitrate(rate.stdout) : 0;
 }
 
 /** Split one `nmcli -t` line, honouring `\:` and `\\` escapes. */
@@ -236,17 +265,20 @@ export function splitNmcliTerse(line: string): string[] {
   return fields;
 }
 
-export const NMCLI_WIFI_FIELDS = "IN-USE,SSID,BSSID,CHAN,FREQ,RATE,SIGNAL,SECURITY";
+export const NMCLI_WIFI_FIELDS = "IN-USE,DEVICE,SSID,BSSID,CHAN,FREQ,RATE,SIGNAL,SECURITY";
 /** BANDWIDTH needs NetworkManager >= 1.44; older nmcli rejects the field list. */
 export const NMCLI_WIFI_FIELDS_WITH_WIDTH = `${NMCLI_WIFI_FIELDS},BANDWIDTH`;
 
 export interface NmcliWifiRow {
   inUse: boolean;
+  /** The Wi-Fi device that saw this AP. */
+  device: string;
   ssid: string | null;
   bssid: string;
   channel: number;
   freqMhz: number;
-  rateMbps: number;
+  /** The AP's maximum advertised rate, not the negotiated link rate. */
+  maxRateMbps: number;
   signalDbm: number;
   security: string;
   /** e.g. "80MHz"; undefined when nmcli did not report it. */
@@ -259,17 +291,19 @@ export function parseNmcliWifiList(output: string): NmcliWifiRow[] {
   for (const line of output.split("\n")) {
     if (!line.trim()) continue;
     const f = splitNmcliTerse(line);
-    if (f.length < 8) continue;
-    const [inUse, ssid, bssid, chan, freq, rate, signal, sec, bandwidth] = f;
+    if (f.length < 9) continue;
+    const [inUse, device, ssid, bssid, chan, freq, rate, signal, sec, bandwidth] = f;
     const widthMhz = bandwidth ? parseInt(bandwidth, 10) : NaN;
+    const isInUse = inUse.trim() === "*";
     rows.push({
-      inUse: inUse.trim() === "*",
+      inUse: isInUse,
+      device,
       ssid: ssid || null,
       bssid: bssid.trim(),
       channel: parseInt(chan, 10) || 0,
       freqMhz: parseInt(freq, 10) || 0,
-      rateMbps: parseFloat(rate) || 0,
-      signalDbm: nmcliPercentToDbm(parseInt(signal, 10)),
+      maxRateMbps: parseFloat(rate) || 0,
+      signalDbm: nmcliPercentToDbm(parseInt(signal, 10), isInUse ? "link" : "scan"),
       // nmcli prints an empty SECURITY field for open networks.
       security: normaliseSecurity(sec === "" ? "Open" : sec),
       ...(widthMhz > 0 ? { width: `${widthMhz}MHz` } : {}),
@@ -326,10 +360,20 @@ async function scanWifiLinux(iface: string): Promise<WifiResult> {
   let security = "Unknown";
   const nearbyNetworks: NearbyNetwork[] = [];
 
-  const nmcliList = (fields: string) =>
-    runAsync("nmcli", ["-t", "-f", fields, "device", "wifi", "list", "ifname", iface]);
-  let nmcliResult = await nmcliList(NMCLI_WIFI_FIELDS_WITH_WIDTH);
-  if (nmcliResult.exitCode !== 0) nmcliResult = await nmcliList(NMCLI_WIFI_FIELDS);
+  // `iface` is the default-route interface, which is not the Wi-Fi card
+  // behind a VPN, dock or Ethernet (nmcli then exits 10), so fall back to
+  // all Wi-Fi devices; and to the pre-1.44 field list without BANDWIDTH.
+  const attempts: string[][] = [
+    [NMCLI_WIFI_FIELDS_WITH_WIDTH, "ifname", iface],
+    [NMCLI_WIFI_FIELDS_WITH_WIDTH],
+    [NMCLI_WIFI_FIELDS, "ifname", iface],
+    [NMCLI_WIFI_FIELDS],
+  ];
+  let nmcliResult = { exitCode: 1, stdout: "", stderr: "" } as Awaited<ReturnType<typeof runAsync>>;
+  for (const [fields, ...scope] of attempts) {
+    nmcliResult = await runAsync("nmcli", ["-t", "-f", fields, "device", "wifi", "list", ...scope]);
+    if (nmcliResult.exitCode === 0) break;
+  }
   let width: string | undefined;
 
   if (nmcliResult.exitCode === 0 && nmcliResult.stdout.length > 0) {
@@ -345,7 +389,7 @@ async function scanWifiLinux(iface: string): Promise<WifiResult> {
         bssid = current.bssid;
         frequency = current.freqMhz;
         signal = current.signalDbm;
-        txRate = current.rateMbps;
+        txRate = await nmLinkBitrate(current.device || iface);
       }
     }
     for (const row of rows) {

@@ -123,6 +123,8 @@ export function severityColor(severity: string): ChalkInstance {
 }
 
 export function signalBar(signal: number): string {
+  // 0 is the "no reading" sentinel; a real dBm value is always negative.
+  if (signal === 0) return chalk.gray("░".repeat(10)) + chalk.dim(" not reported");
   const pct = Math.max(0, Math.min(100, ((signal + 100) / 70) * 100));
   const bars = Math.round(pct / 10);
   const filled = "█".repeat(bars);
