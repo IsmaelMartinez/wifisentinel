@@ -4,7 +4,7 @@ import { parseIpNeigh } from "../../src/collector/platform/arp.js";
 import { parseSs, splitSsAddr } from "../../src/collector/platform/netstat.js";
 import { countNetstat } from "../../src/collector/scanners/connection.scanner.js";
 import { detectScanPatterns } from "../../src/collector/scanners/intrusion-detection.scanner.js";
-import { isExposedToNetwork, parseSsListeners } from "../../src/collector/scanners/port.scanner.js";
+import { deduplicateLsof, isExposedToNetwork, parseSsListeners } from "../../src/collector/scanners/port.scanner.js";
 import { toolChains } from "../../src/collector/tool-resolver.js";
 
 // Anonymised iproute2 output from an Ubuntu host without net-tools.
@@ -82,6 +82,30 @@ describe("parseSsListeners (#308)", () => {
   it("marks wildcard binds exposed and loopback/tunnel-scoped binds not", () => {
     const exposed = listeners.filter((l) => isExposedToNetwork(l.bindAddress, l.iface)).map((l) => l.port);
     assert.deepEqual(exposed, [3389, 3390, 8080]);
+  });
+});
+
+describe("review follow-ups", () => {
+  it("strips brackets from scoped IPv6 in both ss forms", () => {
+    assert.deepEqual(splitSsAddr("[fe80::1]%wlp2s0:22"), { addr: "fe80::1", port: "22", iface: "wlp2s0" });
+    assert.deepEqual(splitSsAddr("[fe80::1%wlp2s0]:22"), { addr: "fe80::1", port: "22", iface: "wlp2s0" });
+    assert.deepEqual(splitSsAddr("[::]%eth0:80"), { addr: "::", port: "80", iface: "eth0" });
+  });
+
+  it("treats a wildcard scoped to the LAN interface as exposed, overlays as not", () => {
+    assert.equal(isExposedToNetwork("::", "eth0"), true);
+    assert.equal(isExposedToNetwork("::", "zt0"), false);
+    assert.equal(isExposedToNetwork("0.0.0.0", "podman0"), false);
+  });
+
+  it("counts a dual-stack listener (0.0.0.0 and [::]) once", () => {
+    const rows = parseSsListeners('LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=1,fd=3))\nLISTEN 0 128 [::]:22 [::]:* users:(("sshd",pid=1,fd=4))');
+    assert.equal(deduplicateLsof(rows).length, 1);
+  });
+
+  it("treats a bind to this host's LAN address as exposed", () => {
+    assert.equal(isExposedToNetwork("192.168.1.5", undefined, "192.168.1.5"), true);
+    assert.equal(isExposedToNetwork("127.0.0.1", undefined, "192.168.1.5"), false);
   });
 });
 

@@ -65,10 +65,20 @@ export function splitSsAddr(token: string): { addr: string; port: string; iface?
   if (colon <= 0) return null;
   const port = token.slice(colon + 1);
   let host = token.slice(0, colon);
-  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  let iface: string | undefined;
+  // ss prints scoped IPv6 as `[addr]%iface`; also accept `[addr%iface]`.
+  if (host.startsWith("[")) {
+    const close = host.indexOf("]");
+    if (close < 0) return null;
+    const after = host.slice(close + 1);
+    if (after.startsWith("%")) iface = after.slice(1);
+    host = host.slice(1, close);
+  }
   const pct = host.indexOf("%");
-  const iface = pct >= 0 ? host.slice(pct + 1) : undefined;
-  if (pct >= 0) host = host.slice(0, pct);
+  if (pct >= 0) {
+    iface ??= host.slice(pct + 1);
+    host = host.slice(0, pct);
+  }
   return { addr: host, port, ...(iface ? { iface } : {}) };
 }
 

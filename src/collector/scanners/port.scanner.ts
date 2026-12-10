@@ -103,11 +103,15 @@ export function parseSsListeners(output: string): LsofEntry[] {
   return entries;
 }
 
-function deduplicateLsof(entries: LsofEntry[]): LsofEntry[] {
+const WILDCARD_BINDS = new Set(["*", "0.0.0.0", "::", "[::]"]);
+
+export function deduplicateLsof(entries: LsofEntry[]): LsofEntry[] {
   const seen = new Set<string>();
   const result: LsofEntry[] = [];
   for (const e of entries) {
-    const key = `${e.port}:${e.process}:${e.bindAddress}`;
+    // A dual-stack service listens on 0.0.0.0 and [::] separately; count it once.
+    const addr = WILDCARD_BINDS.has(e.bindAddress) ? "*" : e.bindAddress;
+    const key = `${e.port}:${e.process}:${addr}:${e.iface ?? ""}`;
     if (!seen.has(key)) {
       seen.add(key);
       result.push(e);
@@ -117,13 +121,17 @@ function deduplicateLsof(entries: LsofEntry[]): LsofEntry[] {
 }
 
 /** Interfaces that do not face the local network (loopback, VPN tunnels). */
-const NON_LAN_IFACE = /^(lo|tun\d+|tap\d+|wg\d+|tailscale\d*|docker\d*|br-\S+|veth\S+|virbr\d*)$/;
+const NON_LAN_IFACE =
+  /^(lo|tun\d+|tap\d+|wg\d+|tailscale\d*|zt\S+|docker\d*|br-\S+|veth\S+|virbr\d*|lxdbr\d*|podman\d*|cni\S*|flannel\S*|cali\S+|vmnet\d*|vboxnet\d*)$/;
 
-export function isExposedToNetwork(bindAddress: string, iface?: string): boolean {
-  // An interface-scoped wildcard (`*%tailscale0`) is only as exposed as the interface.
+/**
+ * Whether a listener is reachable from the local network: bound to a
+ * wildcard or to this host's own LAN address, and not scoped to a loopback,
+ * VPN, overlay or container interface.
+ */
+export function isExposedToNetwork(bindAddress: string, iface?: string, localIp?: string): boolean {
   if (iface && NON_LAN_IFACE.test(iface)) return false;
-  // Exposed if bound to a wildcard, not just loopback
-  return bindAddress === "*" || bindAddress === "0.0.0.0" || bindAddress === "::" || bindAddress === "[::]";
+  return WILDCARD_BINDS.has(bindAddress) || (localIp !== undefined && bindAddress === localIp);
 }
 
 /**
@@ -149,6 +157,8 @@ export function shuffle<T>(arr: T[]): T[] {
 
 export interface PortScanOptions {
   stealth?: boolean;
+  /** This host's LAN address; a service bound to it is exposed too. */
+  localIp?: string;
 }
 
 export async function scanPorts(
@@ -189,7 +199,7 @@ export async function scanPorts(
       port: e.port,
       process: e.process,
       bindAddress: e.bindAddress,
-      exposedToNetwork: isExposedToNetwork(e.bindAddress, e.iface),
+      exposedToNetwork: isExposedToNetwork(e.bindAddress, e.iface, options.localIp),
     }));
 
   return { hostPorts, localServices };

@@ -172,7 +172,7 @@ export async function collectNetworkScan(
           : await withSpan(
               "port-scan",
               { "tool.resolved": tools.get("portScanning")?.name ?? "none" },
-              () => scanPorts(hosts, { stealth: options.stealth })
+              () => scanPorts(hosts, { stealth: options.stealth, localIp: bootstrap.ip })
             );
 
         // Merge port data into hosts
