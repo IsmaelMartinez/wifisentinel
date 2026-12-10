@@ -220,7 +220,7 @@ ${rfAnalysis ? `
 <div class="card">
   <div class="grid2">
     <div>
-      <p>Firewall: ${boolIcon(scan.security.firewall.enabled)} ${scan.security.firewall.enabled ? "Enabled" : "Disabled"}${scan.security.firewall.stealthMode ? " (stealth)" : ""}</p>
+      <p>Firewall: ${scan.security.firewall.enabled === null ? boolIcon(null) : `${boolIcon(scan.security.firewall.enabled)} ${scan.security.firewall.enabled ? "Enabled" : "Disabled"}`}${scan.security.firewall.stealthMode ? " (stealth)" : ""}</p>
       <p>VPN: ${boolIcon(scan.security.vpn.active)} ${scan.security.vpn.active ? "Active" : "Inactive"}${scan.security.vpn.provider ? ` (${esc(scan.security.vpn.provider)})` : ""}</p>
       <p>Proxy: ${boolIcon(scan.security.proxy.enabled)} ${scan.security.proxy.enabled ? "Enabled" : "Disabled"}</p>
     </div>

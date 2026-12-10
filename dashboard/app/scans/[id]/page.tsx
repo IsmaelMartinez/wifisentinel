@@ -93,10 +93,11 @@ export default async function ScanDetailPage({
             <Card>
               <CardHeader><CardTitle className="text-base">Security Posture</CardTitle></CardHeader>
               <CardContent className="text-sm space-y-1">
-                <p>Firewall: {scan.security.firewall.enabled ? "\u2714 Enabled" : "\u2718 Disabled"}
+                <p>Firewall: {scan.security.firewall.enabled === null ? "? Unknown" : scan.security.firewall.enabled ? "\u2714 Enabled" : "\u2718 Disabled"}
                   {scan.security.firewall.stealthMode ? " (stealth)" : ""}</p>
                 <p>VPN: {scan.security.vpn.active ? "\u2714 Active" : "\u2718 Inactive"}
-                  {scan.security.vpn.provider ? ` (${scan.security.vpn.provider})` : ""}</p>
+                  {scan.security.vpn.provider ? ` (${scan.security.vpn.provider})` : ""}
+                  {scan.security.vpn.fullTunnel === false ? " \u2014 mesh/split tunnel" : ""}</p>
                 <p>Client Isolation: {scan.security.clientIsolation === true ? "\u2714" : scan.security.clientIsolation === false ? "\u2718" : "Unknown"}</p>
                 <p>IP Forwarding: {scan.security.kernelParams.ipForwarding ? "\u2718 Enabled" : "\u2714 Disabled"}</p>
               </CardContent>

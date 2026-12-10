@@ -149,7 +149,7 @@ function renderSecurityPosture(result: NetworkScanResult): string {
     sectionHeader("SECURITY POSTURE"),
     row(""),
     row(chalk.bold("  Firewall")),
-    row(`    ${boolStatus(fw.enabled, true)}  Enabled           ${boolStatus(fw.stealthMode, true)}  Stealth mode`),
+    row(`    ${fw.enabled === null ? chalk.dim("?") : boolStatus(fw.enabled, true)}  Enabled           ${boolStatus(fw.stealthMode, true)}  Stealth mode`),
     row(`    ${boolStatus(!fw.autoAllowSigned, true)}  Auto-allow signed  ${boolStatus(!fw.autoAllowDownloaded, true)}  Auto-allow downloaded apps`),
     row(""),
     row(chalk.bold("  VPN")),

@@ -1,3 +1,4 @@
+import { firewallState } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import {
@@ -139,11 +140,11 @@ function checkGatewaySecurity(result: NetworkScanResult): Finding {
     id: "NIST-W-4.2",
     title: "Gateway security posture",
     severity: "high",
-    status: firewallEnabled ? "pass" : "fail",
+    status: firewallEnabled === null ? "not-applicable" : firewallEnabled ? "pass" : "fail",
     description:
       "The network gateway should have firewall protection enabled to control inbound and outbound traffic.",
     fix: "Enable firewall on the host and ensure the gateway has its own firewall enabled.",
-    evidence: `Gateway: ${gw.ip} (${gw.vendor ?? "unknown vendor"}), host firewall: ${firewallEnabled ? "enabled" : "disabled"}`,
+    evidence: `Gateway: ${gw.ip} (${gw.vendor ?? "unknown vendor"}), host firewall: ${firewallState(result.security.firewall)}`,
   });
 }
 

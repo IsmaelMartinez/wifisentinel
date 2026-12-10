@@ -219,7 +219,8 @@ export function androidImportToScanResult(
     localServices: [],
     security: {
       firewall: {
-        enabled: false,
+        // Android exposes no host firewall state to apps: unknown, not off.
+        enabled: null,
         stealthMode: false,
         autoAllowSigned: false,
         autoAllowDownloaded: false,

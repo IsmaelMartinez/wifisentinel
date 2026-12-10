@@ -1,3 +1,4 @@
+import { enableFirewallHint, firewallState, vpnDetail, vpnProtectsTraffic } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import {
@@ -100,11 +101,11 @@ function checkFirewall(result: NetworkScanResult): Finding {
     id: "CIS-W-2.1",
     title: "Firewall enabled",
     severity: "high",
-    status: enabled ? "pass" : "fail",
+    status: enabled === null ? "not-applicable" : enabled ? "pass" : "fail",
     description:
       "A host-based firewall should be enabled to filter inbound and outbound traffic.",
-    fix: "Enable the host firewall (macOS: System Settings > Network > Firewall).",
-    evidence: `Firewall: ${enabled ? "enabled" : "disabled"}`,
+    fix: enabled === null ? "Re-run the scan with sudo to verify the firewall." : enableFirewallHint(result),
+    evidence: `Firewall: ${firewallState(result.security.firewall)}`,
   });
 }
 
@@ -114,7 +115,8 @@ function checkStealthMode(result: NetworkScanResult): Finding {
     id: "CIS-W-2.2",
     title: "Stealth mode enabled",
     severity: "medium",
-    status: stealth ? "pass" : "fail",
+    // Stealth is only meaningful once the firewall state is known.
+    status: result.security.firewall.enabled === null ? "not-applicable" : stealth ? "pass" : "fail",
     description:
       "Stealth mode prevents the system from responding to probe requests, making it less visible on the network.",
     fix: "Enable stealth mode in firewall settings.",
@@ -128,13 +130,15 @@ function checkVpn(result: NetworkScanResult): Finding {
     id: "CIS-W-3.1",
     title: "VPN active on untrusted networks",
     severity: "medium",
-    status: vpn.active ? "pass" : vpn.installed ? "partial" : "fail",
+    status: vpnProtectsTraffic(vpn) ? "pass" : vpn.installed ? "partial" : "fail",
     description:
       "A VPN should be active when connected to untrusted wireless networks to protect traffic in transit.",
-    fix: vpn.installed
+    fix: vpn.active
+      ? "Route internet traffic through the VPN (full tunnel or exit node) on untrusted networks."
+      : vpn.installed
       ? "Activate the VPN before using untrusted networks."
       : "Install and configure a VPN client.",
-    evidence: `VPN installed: ${vpn.installed}, active: ${vpn.active}${vpn.provider ? `, provider: ${vpn.provider}` : ""}`,
+    evidence: vpnDetail(vpn).replace(/\.$/, ""),
   });
 }
 

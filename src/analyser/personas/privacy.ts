@@ -1,3 +1,4 @@
+import { vpnDetail, vpnGapTitle, vpnProtectsTraffic } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import type { Insight, PersonaAnalysis, PersonaSpec } from "./types.js";
@@ -162,15 +163,14 @@ export function analyseAsPrivacy(result: NetworkScanResult): PersonaAnalysis {
   }
 
   // --- VPN not active ---
-  if (!result.security.vpn.active) {
+  if (!vpnProtectsTraffic(result.security.vpn)) {
     insights.push({
       id: "pr-vpn-inactive",
-      title:
-        "No VPN active — ISP and network operator can observe all traffic metadata",
+      title: `${vpnGapTitle(result.security.vpn)} — ISP and network operator can observe all traffic metadata`,
       severity: "medium",
       category: "data-leaks",
       description: `Without a VPN, the ISP has full visibility into connection metadata: which servers you connect to, when, and how much data is exchanged. Combined with unencrypted DNS, this builds a complete browsing profile.`,
-      technicalDetail: `VPN installed: ${result.security.vpn.installed}, active: false${result.security.vpn.provider ? `, provider: ${result.security.vpn.provider}` : ""}.`,
+      technicalDetail: vpnDetail(result.security.vpn),
       recommendation:
         "Activate the VPN to encrypt all traffic and prevent ISP metadata collection. Choose a provider with a verified no-logs policy.",
       affectedAssets: [result.meta.hostname],

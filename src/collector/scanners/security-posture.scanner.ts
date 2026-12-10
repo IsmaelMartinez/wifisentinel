@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { runAsync } from "../exec.js";
 import type { NetworkScanResult } from "../schema/scan-result.js";
 import type { ArpEntry } from "../platform/arp.js";
@@ -176,57 +177,194 @@ async function scanClientIsolation(options: SecurityPostureOptions): Promise<boo
 // Linux helpers
 // ---------------------------------------------------------------------------
 
-async function scanFirewallLinux(): Promise<NetworkScanResult["security"]["firewall"]> {
-  let enabled = false;
-  let stealthMode = false;
+/** Facts about the Linux firewall that can be gathered with or without root. */
+export interface LinuxFirewallProbe {
+  isRoot: boolean;
+  /** `ufw status` stdout when it ran (root only). */
+  ufwStatus?: string;
+  /** ENABLED= from /etc/ufw/ufw.conf; undefined when ufw is not installed. */
+  ufwConfEnabled?: boolean;
+  ufwServiceActive: boolean;
+  firewalldRunning: boolean;
+  nftablesServiceActive: boolean;
+  /** `iptables -S INPUT` stdout when it ran (root only). */
+  iptablesInput?: string;
+}
 
-  // Try ufw first
-  const ufwResult = await runAsync("ufw", ["status"]);
-  if (ufwResult.exitCode === 0 && /Status:\s*active/i.test(ufwResult.stdout)) {
-    enabled = true;
-    // Check for ICMP echo drop rule (stealth mode equivalent)
-    stealthMode = /DENY.*icmp/i.test(ufwResult.stdout);
-  } else {
-    // Fallback: iptables
-    const iptResult = await runAsync("iptables", ["-L", "-n"]);
-    if (iptResult.exitCode === 0) {
-      // If there are rules beyond the default ACCEPT policies, firewall is active
-      const lines = iptResult.stdout.split("\n").filter(
-        (l) => l.trim() && !l.startsWith("Chain") && !l.startsWith("target")
-      );
-      enabled = lines.length > 0;
-      stealthMode = /DROP.*icmp/i.test(iptResult.stdout);
+/** Parse ENABLED= from /etc/ufw/ufw.conf. */
+export function parseUfwConf(conf: string): boolean | undefined {
+  const m = conf.match(/^\s*ENABLED\s*=\s*"?(\w+)"?/m);
+  return m ? /^yes$/i.test(m[1]) : undefined;
+}
+
+/**
+ * Decide the firewall state from a probe. `ufw status`/`nft`/`iptables` need
+ * root; as a normal user ufw's own config plus systemd unit state is the
+ * best evidence. When nothing conclusive is readable the state is null
+ * (unknown) rather than false, so a non-root scan never claims "disabled"
+ * for a firewall it simply could not see.
+ */
+export function decideLinuxFirewall(
+  p: LinuxFirewallProbe,
+): Pick<NetworkScanResult["security"]["firewall"], "enabled" | "stealthMode" | "backend"> {
+  if (p.ufwStatus !== undefined && /Status:\s*active/i.test(p.ufwStatus)) {
+    return { enabled: true, stealthMode: /DENY.*icmp/i.test(p.ufwStatus), backend: "ufw" };
+  }
+  // As root `ufw status` is authoritative; the config file only stands in for it.
+  if (p.ufwStatus === undefined && p.ufwConfEnabled === true && p.ufwServiceActive) {
+    return { enabled: true, stealthMode: false, backend: "ufw" };
+  }
+  if (p.firewalldRunning) {
+    return { enabled: true, stealthMode: false, backend: "firewalld" };
+  }
+  if (p.iptablesInput !== undefined) {
+    // Only a restrictive INPUT policy counts: Docker and Tailscale add
+    // rules of their own that do not filter inbound traffic.
+    const policy = p.iptablesInput.match(/^-P INPUT (\w+)/m)?.[1];
+    if (policy === "DROP" || policy === "REJECT") {
+      return { enabled: true, stealthMode: policy === "DROP", backend: "iptables" };
     }
   }
+  if (p.isRoot) {
+    // Root saw everything ufw/firewalld/iptables report and none filters.
+    return { enabled: p.nftablesServiceActive ? null : false, stealthMode: false, ...(p.nftablesServiceActive ? { backend: "nftables" } : {}) };
+  }
+  // Non-root: a hand-written nftables ruleset is invisible; anything else
+  // that is explicitly off or absent is a confident "disabled".
+  if (p.nftablesServiceActive) return { enabled: null, stealthMode: false, backend: "nftables" };
+  if (p.ufwConfEnabled === undefined || p.ufwConfEnabled === false) {
+    return { enabled: false, stealthMode: false, ...(p.ufwConfEnabled === false ? { backend: "ufw" } : {}) };
+  }
+  // ufw configured on but its service is not active: unclear.
+  return { enabled: null, stealthMode: false, backend: "ufw" };
+}
 
-  return {
-    enabled,
-    stealthMode,
-    autoAllowSigned: false,
-    autoAllowDownloaded: false,
-  };
+async function systemdActive(unit: string): Promise<boolean> {
+  const r = await runAsync("systemctl", ["is-active", unit]);
+  return r.stdout.trim() === "active";
+}
+
+async function scanFirewallLinux(): Promise<NetworkScanResult["security"]["firewall"]> {
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  let ufwConf: string | undefined;
+  try {
+    ufwConf = await readFile("/etc/ufw/ufw.conf", "utf8");
+  } catch {
+    ufwConf = undefined;
+  }
+  const [ufwServiceActive, firewalldRunning, nftablesServiceActive, ufwStatus, iptablesInput] = await Promise.all([
+    systemdActive("ufw"),
+    systemdActive("firewalld"),
+    systemdActive("nftables"),
+    isRoot ? runAsync("ufw", ["status"]).then((r) => (r.exitCode === 0 ? r.stdout : undefined)) : undefined,
+    isRoot ? runAsync("iptables", ["-S", "INPUT"]).then((r) => (r.exitCode === 0 ? r.stdout : undefined)) : undefined,
+  ]);
+
+  const decided = decideLinuxFirewall({
+    isRoot,
+    ufwStatus,
+    ufwConfEnabled: ufwConf === undefined ? undefined : parseUfwConf(ufwConf),
+    ufwServiceActive,
+    firewalldRunning,
+    nftablesServiceActive,
+    iptablesInput,
+  });
+  return { ...decided, autoAllowSigned: false, autoAllowDownloaded: false };
+}
+
+/** Interfaces created by common VPN clients. */
+const VPN_IFACE = /^(tun\d+|tap\d+|wg\d+|tailscale\d*|nordlynx|proton\d*|mullvad\S*|ppp\d+)$/;
+
+export interface LinuxVpnProbe {
+  /** Interface names that are up, from `ip -o link show up`. */
+  upInterfaces: string[];
+  /** `nmcli -t -f TYPE,DEVICE connection show --active` stdout. */
+  nmcliActive: string;
+  /** Device the default route uses, from `ip route get 1.1.1.1`. */
+  defaultRouteDev?: string;
+  /** `tailscale status --json` parsed, when tailscale0 exists. */
+  tailscale?: { backendState?: string; exitNode: boolean };
+  /** openvpn/wireguard processes found by pgrep. */
+  processes: string;
+}
+
+export function parseIpLinkNames(out: string): string[] {
+  const names: string[] = [];
+  for (const line of out.split("\n")) {
+    const m = line.match(/^\d+:\s+([^:@\s]+)/);
+    if (m) names.push(m[1]);
+  }
+  return names;
+}
+
+export function parseRouteGetDev(out: string): string | undefined {
+  return out.match(/\bdev\s+(\S+)/)?.[1];
+}
+
+export function decideLinuxVpn(p: LinuxVpnProbe): NetworkScanResult["security"]["vpn"] {
+  const nmVpnDevs: string[] = [];
+  for (const line of p.nmcliActive.split("\n")) {
+    const [type, dev] = line.split(":");
+    if (type === "vpn" || type === "wireguard") nmVpnDevs.push(dev ?? "");
+  }
+  const tunnels = p.upInterfaces.filter((i) => VPN_IFACE.test(i));
+  const allTunnels = [...new Set([...tunnels, ...nmVpnDevs.filter(Boolean)])];
+
+  let provider: string | undefined;
+  if (allTunnels.some((t) => t.startsWith("tailscale"))) provider = "Tailscale";
+  else if (allTunnels.some((t) => t === "nordlynx")) provider = "NordVPN";
+  else if (allTunnels.some((t) => t.startsWith("mullvad"))) provider = "Mullvad";
+  else if (allTunnels.some((t) => t.startsWith("proton"))) provider = "Proton VPN";
+  else if (allTunnels.some((t) => t.startsWith("wg")) || /wireguard/i.test(p.processes)) provider = "WireGuard";
+  else if (/openvpn/i.test(p.processes) || allTunnels.some((t) => /^(tun|tap)/.test(t))) provider = "OpenVPN";
+
+  const tailscaleOnly = allTunnels.length > 0 && allTunnels.every((t) => t.startsWith("tailscale"));
+  const tailscaleDown = tailscaleOnly && p.tailscale !== undefined && p.tailscale.backendState !== "Running";
+  const active = allTunnels.length > 0 && !tailscaleDown;
+
+  if (!active) {
+    const installed = allTunnels.length > 0 || p.processes.trim().length > 0;
+    return { installed, active: false, ...(provider ? { provider } : {}) };
+  }
+
+  const fullTunnel =
+    p.defaultRouteDev !== undefined
+      ? allTunnels.includes(p.defaultRouteDev)
+      : tailscaleOnly && p.tailscale
+        ? p.tailscale.exitNode
+        : undefined;
+  return { installed: true, active: true, ...(provider ? { provider } : {}), ...(fullTunnel === undefined ? {} : { fullTunnel }) };
 }
 
 async function scanVpnLinux(): Promise<NetworkScanResult["security"]["vpn"]> {
-  // Check for tun0/wg0 interfaces
-  const linkResult = await runAsync("ip", ["link"]);
-  const hasTun = /tun\d+|wg\d+/i.test(linkResult.stdout);
+  const [links, nmcli, route, pgrep] = await Promise.all([
+    runAsync("ip", ["-o", "link", "show", "up"]),
+    runAsync("nmcli", ["-t", "-f", "TYPE,DEVICE", "connection", "show", "--active"]),
+    runAsync("ip", ["route", "get", "1.1.1.1"]),
+    runAsync("pgrep", ["-l", "openvpn|wireguard"]),
+  ]);
+  const upInterfaces = parseIpLinkNames(links.stdout);
 
-  // Check for running VPN processes
-  const pgrepResult = await runAsync("pgrep", ["-l", "openvpn|wireguard"]);
-  const hasProcess = pgrepResult.exitCode === 0 && pgrepResult.stdout.trim().length > 0;
-
-  if (hasTun || hasProcess) {
-    let provider: string | undefined;
-    if (/wireguard|wg\d+/i.test(linkResult.stdout + pgrepResult.stdout)) {
-      provider = "WireGuard";
-    } else if (/openvpn/i.test(pgrepResult.stdout)) {
-      provider = "OpenVPN";
+  let tailscale: LinuxVpnProbe["tailscale"];
+  if (upInterfaces.some((i) => i.startsWith("tailscale"))) {
+    const ts = await runAsync("tailscale", ["status", "--json"]);
+    if (ts.exitCode === 0) {
+      try {
+        const json = JSON.parse(ts.stdout) as { BackendState?: string; ExitNodeStatus?: unknown };
+        tailscale = { backendState: json.BackendState, exitNode: json.ExitNodeStatus != null };
+      } catch {
+        tailscale = undefined;
+      }
     }
-    return { installed: true, active: hasTun, ...(provider ? { provider } : {}) };
   }
 
-  return { installed: false, active: false };
+  return decideLinuxVpn({
+    upInterfaces,
+    nmcliActive: nmcli.exitCode === 0 ? nmcli.stdout : "",
+    defaultRouteDev: route.exitCode === 0 ? parseRouteGetDev(route.stdout) : undefined,
+    tailscale,
+    processes: pgrep.exitCode === 0 ? pgrep.stdout : "",
+  });
 }
 
 function scanProxyLinux(): NetworkScanResult["security"]["proxy"] {
