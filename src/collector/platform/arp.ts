@@ -1,6 +1,6 @@
 import { runAsync } from "../exec.js";
 import { isMulticastMac, isValidMac, normaliseMac } from "../mac.js";
-import { bin, type Platform } from "./commands.js";
+import { bin, currentPlatform, type Platform } from "./commands.js";
 
 export interface ArpEntry {
   ip: string;
@@ -31,8 +31,33 @@ export function parseArp(output: string): ArpEntry[] {
   return [...byIp.values()];
 }
 
-/** Read the ARP table once. */
-export async function readArpTable(platform?: Platform): Promise<ArpEntry[]> {
+/**
+ * Parse `ip -4 neigh show` (iproute2):
+ *   192.168.1.1 dev wlp2s0 lladdr 48:22:54:0b:d0:90 REACHABLE
+ * Entries without a link-layer address (FAILED, INCOMPLETE) are dropped.
+ */
+export function parseIpNeigh(output: string): ArpEntry[] {
+  const byIp = new Map<string, ArpEntry>();
+  for (const line of output.split("\n")) {
+    const m = line.match(/^(\d+\.\d+\.\d+\.\d+)\s+dev\s+(\S+)\s+lladdr\s+([0-9a-fA-F:]+)/);
+    if (!m) continue;
+    const mac = normaliseMac(m[3]);
+    if (!isValidMac(mac) || isMulticastMac(mac)) continue;
+    byIp.set(m[1], { ip: m[1], mac, iface: m[2] });
+  }
+  return [...byIp.values()];
+}
+
+/**
+ * Read the ARP table once. Linux reads the neighbour table with iproute2,
+ * which is always installed (net-tools' `arp` often is not), falling back
+ * to `arp -a`.
+ */
+export async function readArpTable(platform: Platform = currentPlatform()): Promise<ArpEntry[]> {
+  if (platform === "linux") {
+    const neigh = await runAsync("ip", ["-4", "neigh", "show"]);
+    if (neigh.exitCode === 0) return parseIpNeigh(neigh.stdout);
+  }
   return parseArp((await runAsync(bin("arp", platform), ["-a"])).stdout);
 }
 

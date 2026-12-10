@@ -1,9 +1,7 @@
-import { runAsync } from "../exec.js";
 import type { NetworkScanResult } from "../schema/scan-result.js";
 import { isValidMac, normaliseMac } from "../mac.js";
 import { arpMap, readArpTable, type ArpEntry } from "../platform/arp.js";
-import { bin } from "../platform/commands.js";
-import { parseNetstat, type NetstatEntry } from "../platform/netstat.js";
+import { readSocketTable, type NetstatEntry } from "../platform/netstat.js";
 import { sleep } from "../util.js";
 
 type IntrusionResult = NonNullable<NetworkScanResult["intrusionIndicators"]>;
@@ -212,8 +210,7 @@ export async function scanForIntrusions(
   const arpAnomalies = detectArpAnomalies(snapshot1, snapshot2, gatewayIp, gatewayMac);
 
   // Parse netstat for scan patterns
-  const netstatResult = await runAsync(bin("netstat"), ["-an"]);
-  const netstatEntries = parseNetstat(netstatResult.stdout);
+  const netstatEntries = await readSocketTable();
   const scanDetection = detectScanPatterns(netstatEntries);
 
   const suspiciousHosts = detectSuspiciousHosts(snapshot1, snapshot2);

@@ -1,6 +1,6 @@
 import { runAsync } from "../exec.js";
 import { bin } from "../platform/commands.js";
-import { parseNetstat, type NetstatEntry } from "../platform/netstat.js";
+import { readSocketTable, type NetstatEntry } from "../platform/netstat.js";
 import type { NetworkScanResult } from "../schema/scan-result.js";
 
 // ---------------------------------------------------------------------------
@@ -79,9 +79,8 @@ async function reverseDns(ip: string): Promise<string | undefined> {
 export async function scanConnections(): Promise<
   NetworkScanResult["connections"]
 > {
-  const netstatOut = (await runAsync(bin("netstat"), ["-an"])).stdout;
   const { established, listening, timeWait, establishedDestinations } =
-    countNetstat(parseNetstat(netstatOut));
+    countNetstat(await readSocketTable());
 
   const sorted = countDestinations(establishedDestinations);
   const top10 = sorted.slice(0, 10);
