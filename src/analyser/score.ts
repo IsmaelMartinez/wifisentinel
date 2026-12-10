@@ -1,15 +1,17 @@
 import type { NetworkScanResult } from "../collector/schema/scan-result.js";
+import { vpnProtectsTraffic } from "./host-controls.js";
 
 /** Compute an overall security score from 0 to 10. */
 export function computeSecurityScore(result: NetworkScanResult): number {
   let score = 10;
 
   // Firewall
-  if (!result.security.firewall.enabled) score -= 2;
-  else if (!result.security.firewall.stealthMode) score -= 0.5;
+  // null = could not be read: no deduction either way.
+  if (result.security.firewall.enabled === false) score -= 2;
+  else if (result.security.firewall.enabled === true && !result.security.firewall.stealthMode) score -= 0.5;
 
   // VPN
-  if (!result.security.vpn.active) score -= 1;
+  if (!vpnProtectsTraffic(result.security.vpn)) score -= 1;
 
   // DNS
   if (result.network.dns.hijackTestResult === "intercepted") score -= 2;

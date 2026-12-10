@@ -125,15 +125,20 @@ export const NetworkScanResult = z.object({
 
   security: z.object({
     firewall: z.object({
-      enabled: z.boolean(),
+      /** null when the state could not be read (e.g. Linux without root). */
+      enabled: z.boolean().nullable(),
       stealthMode: z.boolean(),
       autoAllowSigned: z.boolean(),
       autoAllowDownloaded: z.boolean(),
+      /** Which firewall answered, e.g. "ufw", "firewalld", "nftables". */
+      backend: z.string().optional(),
     }),
     vpn: z.object({
       installed: z.boolean(),
       active: z.boolean(),
       provider: z.string().optional(),
+      /** false for a mesh/split tunnel that does not carry the default route. */
+      fullTunnel: z.boolean().optional(),
     }),
     proxy: z.object({
       enabled: z.boolean(),

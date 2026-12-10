@@ -1,3 +1,4 @@
+import { firewallLabel, stealthHint, vpnDetail, vpnGapTitle, vpnProtectsTraffic } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import type { Insight, PersonaAnalysis, PersonaSpec } from "./types.js";
@@ -95,42 +96,45 @@ export function analyseAsRedTeam(result: NetworkScanResult): PersonaAnalysis {
   }
 
   // --- Firewall disabled = no perimeter ---
-  if (!result.security.firewall.enabled) {
+  if (result.security.firewall.enabled === false) {
     insights.push({
       id: "rt-firewall-disabled",
       title: "Host firewall disabled removes the last line of defence",
       severity: "critical",
       category: "attack-surface",
       description: `With the firewall off, every listening port is directly reachable. An attacker doesn't need to bypass any filtering to reach running services.`,
-      technicalDetail: `macOS Application Firewall is disabled. Stealth mode: ${result.security.firewall.stealthMode}.`,
+      technicalDetail: `${firewallLabel(result)} is disabled. Stealth mode: ${result.security.firewall.stealthMode}.`,
       recommendation:
         "Enable the host firewall immediately and enable stealth mode to prevent port scan responses.",
       affectedAssets: [result.meta.hostname],
       references: ["CIS-W-2.1", "NIST-W-4.2"],
     });
-  } else if (!result.security.firewall.stealthMode) {
+  } else if (result.security.firewall.enabled === true && !result.security.firewall.stealthMode) {
     insights.push({
       id: "rt-stealth-mode-off",
       title: "Stealth mode disabled makes host visible to port scans",
       severity: "medium",
       category: "reconnaissance",
       description: `Without stealth mode the host responds to probing, confirming its existence and making service enumeration trivial during reconnaissance.`,
-      technicalDetail: `Firewall is enabled but stealth mode is off. The host will respond to ICMP echo and closed-port RST packets.`,
-      recommendation: "Enable stealth mode in the firewall settings.",
+      technicalDetail:
+        result.meta.platform === "linux"
+          ? `Firewall is enabled but the host still answers ICMP echo, confirming it is online.`
+          : `Firewall is enabled but stealth mode is off. The host will respond to ICMP echo and closed-port RST packets.`,
+      recommendation: stealthHint(result),
       affectedAssets: [result.meta.hostname],
       references: ["CIS-W-2.2"],
     });
   }
 
   // --- VPN not active ---
-  if (!result.security.vpn.active) {
+  if (!vpnProtectsTraffic(result.security.vpn)) {
     insights.push({
       id: "rt-vpn-inactive",
-      title: "No active VPN leaves traffic visible to local network observers",
+      title: `${vpnGapTitle(result.security.vpn)} — traffic is visible to local network observers`,
       severity: "medium",
       category: "credential-exposure",
       description: `Without a VPN, an attacker on the same network segment can observe connection metadata and potentially intercept unencrypted traffic.`,
-      technicalDetail: `VPN installed: ${result.security.vpn.installed}, active: false${result.security.vpn.provider ? `, provider: ${result.security.vpn.provider}` : ""}.`,
+      technicalDetail: vpnDetail(result.security.vpn),
       recommendation:
         "Activate the VPN when on untrusted networks. Consider an always-on VPN policy.",
       affectedAssets: [result.meta.hostname],

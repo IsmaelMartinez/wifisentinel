@@ -1,3 +1,4 @@
+import { firewallLabel, vpnDetail, vpnGapTitle, vpnProtectsTraffic } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import type { Insight, PersonaAnalysis, PersonaSpec } from "./types.js";
 import { buildPersonaAnalysis } from "./types.js";
@@ -24,14 +25,26 @@ export function analyseAsBlueTeam(result: NetworkScanResult): PersonaAnalysis {
 
   // --- Firewall hardening assessment ---
   const fw = result.security.firewall;
-  if (!fw.enabled) {
+  if (fw.enabled === null) {
+    insights.push({
+      id: "bt-firewall-unverified",
+      title: "Host firewall state could not be verified",
+      severity: "low",
+      category: "hardening",
+      description: `The scan could not read the firewall configuration without elevated privileges, so firewall coverage is unconfirmed rather than known to be missing.`,
+      technicalDetail: `${firewallLabel(result)}: state unknown${fw.backend ? "" : " (no readable ufw/firewalld state)"}.`,
+      recommendation: "Re-run the scan with sudo to confirm the firewall is enabled and filtering inbound traffic.",
+      affectedAssets: [result.meta.hostname],
+      references: ["CIS-W-2.1", "NIST-W-4.2"],
+    });
+  } else if (!fw.enabled) {
     insights.push({
       id: "bt-firewall-disabled",
       title: "Host firewall disabled — no perimeter defence in place",
       severity: "critical",
       category: "hardening",
       description: `The firewall is our first line of defence and it is completely down. Without it, we have no host-level filtering to block unauthorised inbound connections or contain lateral movement.`,
-      technicalDetail: `macOS Application Firewall: enabled=${fw.enabled}, stealthMode=${fw.stealthMode}, autoAllowSigned=${fw.autoAllowSigned}, autoAllowDownloaded=${fw.autoAllowDownloaded}.`,
+      technicalDetail: `${firewallLabel(result)}: enabled=${fw.enabled}, stealthMode=${fw.stealthMode}, autoAllowSigned=${fw.autoAllowSigned}, autoAllowDownloaded=${fw.autoAllowDownloaded}.`,
       recommendation:
         "Enable the firewall immediately. Enable stealth mode. Disable auto-allow for signed and downloaded applications to enforce explicit allow-listing.",
       affectedAssets: [result.meta.hostname],
@@ -55,14 +68,16 @@ export function analyseAsBlueTeam(result: NetworkScanResult): PersonaAnalysis {
   }
 
   // --- VPN as defence layer ---
-  if (!result.security.vpn.active) {
+  if (!vpnProtectsTraffic(result.security.vpn)) {
     insights.push({
       id: "bt-vpn-not-active",
-      title: "VPN inactive reduces encrypted tunnel coverage",
+      title: result.security.vpn.active
+        ? `${vpnGapTitle(result.security.vpn)} — reduced encrypted tunnel coverage`
+        : "VPN inactive reduces encrypted tunnel coverage",
       severity: "medium",
       category: "defense-in-depth",
       description: `An active VPN provides an additional encryption layer that protects traffic even if the Wi-Fi encryption is compromised. Without it, we lose a key defence-in-depth layer.`,
-      technicalDetail: `VPN installed: ${result.security.vpn.installed}, active: false${result.security.vpn.provider ? `, provider: ${result.security.vpn.provider}` : ""}.`,
+      technicalDetail: vpnDetail(result.security.vpn),
       recommendation:
         "Enforce always-on VPN policy on untrusted networks. Configure VPN kill-switch to prevent traffic leaks.",
       affectedAssets: [result.meta.hostname],

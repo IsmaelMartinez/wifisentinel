@@ -1,3 +1,4 @@
+import { firewallLabel } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import type { Insight, PersonaAnalysis, PersonaSpec } from "./types.js";
@@ -41,14 +42,14 @@ export function analyseAsCompliance(
   }
 
   // --- Firewall control ---
-  if (!result.security.firewall.enabled) {
+  if (result.security.firewall.enabled === false) {
     insights.push({
       id: "co-firewall-control-failure",
       title: "Firewall control not implemented — access control requirement unmet",
       severity: "critical",
       category: "access-control",
       description: `A host-based firewall is a mandatory control under CIS and NIST frameworks. Its absence constitutes a control failure that must be reported in the next compliance audit.`,
-      technicalDetail: `macOS Application Firewall: disabled. Stealth mode: ${result.security.firewall.stealthMode}.`,
+      technicalDetail: `${firewallLabel(result)}: disabled. Stealth mode: ${result.security.firewall.stealthMode}.`,
       recommendation:
         "Enable the firewall immediately. Document the gap period. Update the control assessment to reflect current status.",
       affectedAssets: [result.meta.hostname],

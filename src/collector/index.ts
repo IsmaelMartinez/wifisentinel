@@ -123,7 +123,7 @@ export async function collectNetworkScan(
               service: bootstrap.service,
             })
           ).then((r) => {
-            emitter?.scannerComplete("security", `firewall ${r.firewall.enabled ? "on" : "off"}, VPN ${r.vpn.active ? "active" : "inactive"}`);
+            emitter?.scannerComplete("security", `firewall ${r.firewall.enabled === null ? "unknown" : r.firewall.enabled ? "on" : "off"}, VPN ${r.vpn.active ? "active" : "inactive"}`);
             return r;
           }),
           withSpan(
