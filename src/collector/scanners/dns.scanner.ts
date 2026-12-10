@@ -121,8 +121,32 @@ export interface ResolvedDnsStatus {
   mode: EncryptionMode;
 }
 
-function cleanServer(raw: string): string {
-  return raw.replace(/#.*$/, "").replace(/%.*$/, "");
+/** `1.2.3.4:853#name`, `[2001:db8::1]:853#name`, `fe80::1%eth0` -> bare address. */
+export function cleanServer(raw: string): string {
+  let s = raw.replace(/#.*$/, "");
+  if (s.startsWith("[")) {
+    s = s.slice(1, s.indexOf("]") >= 0 ? s.indexOf("]") : undefined);
+  } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(s)) {
+    s = s.replace(/:\d+$/, "");
+  }
+  return s.replace(/%.*$/, "");
+}
+
+/**
+ * Values of a `Label: a b` line plus resolvectl's wrapped continuation lines
+ * (indented, no `Label:` of their own) when output is not a terminal.
+ */
+function listValues(section: string, label: RegExp): string[] {
+  const lines = section.split("\n");
+  const i = lines.findIndex((l) => label.test(l));
+  if (i < 0) return [];
+  const values = lines[i].replace(label, "").trim().split(/\s+/).filter(Boolean);
+  for (const next of lines.slice(i + 1)) {
+    const t = next.trim();
+    if (!t || !/^\s/.test(next) || /^[A-Za-z][\w ./-]*:(\s|$)/.test(t)) break;
+    values.push(...t.split(/\s+/));
+  }
+  return values;
 }
 
 /**
@@ -137,25 +161,23 @@ export function parseResolvectlStatus(output: string): ResolvedDnsStatus | null 
   const sections = output.split(/\n(?=(?:Global|Link \d+)\b)/);
   const servers: string[] = [];
   let mode: EncryptionMode | null = null;
+  let globalFallback: string[] = [];
+  let globalMode: EncryptionMode = "off";
 
   for (const section of sections) {
     const isGlobal = /^Global\b/.test(section);
     const isLink = /^Link \d+/.test(section);
     if (!isGlobal && !isLink) continue;
 
-    const listed = section.match(/^\s*DNS Servers?:\s*(.+)$/m)?.[1].trim().split(/\s+/) ?? [];
+    const listed = listValues(section, /^\s*DNS Servers?:/);
+    if (isGlobal) globalFallback = listValues(section, /^\s*Fallback DNS Servers?:/);
+    if (isGlobal) globalMode = sectionModeOf(section);
     if (listed.length === 0) continue;
-    // A link without +DefaultRoute only answers its own routing domains.
-    if (isLink && !/\+DefaultRoute/.test(section)) continue;
+    // A link without DefaultRoute only answers its own routing domains
+    // (`+DefaultRoute`, or `DefaultRoute setting: yes` before systemd 247).
+    if (isLink && !/\+DefaultRoute|DefaultRoute setting:\s*yes/i.test(section)) continue;
 
-    let sectionMode: EncryptionMode = "off";
-    const flag = section.match(/([+-])DNSOverTLS(?:=(\w+))?/);
-    const legacy = section.match(/DNSOverTLS setting:\s*(\S+)/i)?.[1];
-    if (flag) {
-      sectionMode = flag[1] === "-" ? "off" : flag[2] === "opportunistic" ? "opportunistic" : "enforced";
-    } else if (legacy) {
-      sectionMode = legacy === "yes" ? "enforced" : legacy === "opportunistic" ? "opportunistic" : "off";
-    }
+    const sectionMode = sectionModeOf(section);
     mode = mode === null || MODE_RANK[sectionMode] < MODE_RANK[mode] ? sectionMode : mode;
 
     const current = section.match(/^\s*Current DNS Server:\s*(\S+)/m)?.[1];
@@ -165,7 +187,46 @@ export function parseResolvectlStatus(output: string): ResolvedDnsStatus | null 
     }
   }
 
+  // No configured servers anywhere: resolved uses its fallback servers.
+  if (mode === null && globalFallback.length > 0) {
+    return { servers: [...new Set(globalFallback.map(cleanServer))], mode: globalMode };
+  }
   return mode === null ? null : { servers, mode };
+}
+
+function sectionModeOf(section: string): EncryptionMode {
+  const flag = section.match(/([+-])DNSOverTLS(?:=(\w+))?/);
+  const legacy = section.match(/DNSOverTLS setting:\s*(\S+)/i)?.[1];
+  if (flag) return flag[1] === "-" ? "off" : flag[2] === "opportunistic" ? "opportunistic" : "enforced";
+  if (legacy) return legacy === "yes" ? "enforced" : legacy === "opportunistic" ? "opportunistic" : "off";
+  return "off";
+}
+
+const RESOLVED_STUBS = new Set(["127.0.0.53", "127.0.0.54"]);
+
+/**
+ * Decide DNS encryption from the resolv.conf nameservers applications use
+ * and resolved's status. resolved's DoT only applies when resolv.conf points
+ * at its stub; plain non-loopback nameservers mean glibc sends plaintext
+ * port-53 queries directly; another loopback resolver (dnsmasq, stubby,
+ * dnscrypt-proxy) is unknown.
+ */
+export function decideLinuxDnsEncryption(
+  resolvConfServers: string[],
+  resolved: ResolvedDnsStatus | null,
+): { encryption?: { mode: EncryptionMode; source: string }; upstreams?: string[] } {
+  if (resolvConfServers.length === 0 || resolvConfServers.some((s) => RESOLVED_STUBS.has(s))) {
+    if (!resolved) return {};
+    return {
+      encryption: { mode: resolved.mode, source: "systemd-resolved" },
+      ...(resolved.servers.length > 0 ? { upstreams: resolved.servers } : {}),
+    };
+  }
+  const isLoopback = (s: string) => s.startsWith("127.") || s === "::1";
+  if (resolvConfServers.every((s) => !isLoopback(s))) {
+    return { encryption: { mode: "off", source: "resolv.conf (plain DNS, bypasses systemd-resolved)" } };
+  }
+  return {};
 }
 
 /**
@@ -261,10 +322,7 @@ export async function scanDns(gateway: string, options: DnsScanOptions = {}): Pr
   if (process.platform === "linux") {
     const status = await runAsync("resolvectl", ["status", "--no-pager"]);
     const resolved = status.exitCode === 0 ? parseResolvectlStatus(status.stdout) : null;
-    if (resolved) {
-      encryption = { mode: resolved.mode, source: "systemd-resolved" };
-      if (resolved.servers.length > 0) upstreams = resolved.servers;
-    }
+    ({ encryption, upstreams } = decideLinuxDnsEncryption(servers, resolved));
   }
   const dohDotEnabled = encryption ? encryption.mode === "enforced" : detectDohDot(servers);
   const withEncryption = encryption ? { encryption } : {};

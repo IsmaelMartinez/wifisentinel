@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseResolvectlStatus } from "../../src/collector/scanners/dns.scanner.js";
+import { cleanServer, decideLinuxDnsEncryption, parseResolvectlStatus } from "../../src/collector/scanners/dns.scanner.js";
 import { analyseAsPrivacy } from "../../src/analyser/personas/privacy.js";
 import { scoreCisWireless } from "../../src/analyser/standards/cis-wireless.js";
 import { noisyScan } from "../analyser/fixtures.js";
@@ -72,6 +72,63 @@ describe("parseResolvectlStatus (#310)", () => {
 
   it("returns null when resolved carries no servers", () => {
     assert.equal(parseResolvectlStatus("Global\n  Protocols: -LLMNR -mDNS -DNSOverTLS\n"), null);
+  });
+});
+
+// systemd 245 (Ubuntu 20.04): DHCP servers on the link, legacy setting lines.
+const SYSTEMD_245 = `Global
+       LLMNR setting: no
+MulticastDNS setting: no
+  DNSOverTLS setting: no
+      DNSSEC setting: no
+
+Link 2 (wlp2s0)
+      Current Scopes: DNS
+DefaultRoute setting: yes
+       LLMNR setting: yes
+  DNSOverTLS setting: opportunistic
+  Current DNS Server: 192.168.1.1
+         DNS Servers: 192.168.1.1
+`;
+
+const WRAPPED = `Global
+         Protocols: -LLMNR -mDNS +DNSOverTLS DNSSEC=no/unsupported
+       DNS Servers: [2001:db8::1]:853#dns.example [2001:db8::2]:853#dns.example
+                    192.0.2.1:853#dns.example
+        DNS Domain: ~.
+`;
+
+const FALLBACK_ONLY = `Global
+           Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+    resolv.conf mode: stub
+Fallback DNS Servers: 192.0.2.1#dns.example 2001:db8::1#dns.example
+
+Link 2 (wlp2s0)
+           Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+`;
+
+describe("resolvectl review follow-ups", () => {
+  it("reads systemd 245 link sections with 'DefaultRoute setting: yes'", () => {
+    assert.deepEqual(parseResolvectlStatus(SYSTEMD_245), { servers: ["192.168.1.1"], mode: "opportunistic" });
+  });
+
+  it("collects wrapped server lists and strips ports", () => {
+    assert.deepEqual(parseResolvectlStatus(WRAPPED)?.servers, ["2001:db8::1", "2001:db8::2", "192.0.2.1"]);
+    assert.equal(cleanServer("[fe80::1%eth0]:53"), "fe80::1");
+    assert.equal(cleanServer("fe80::1%eth0"), "fe80::1");
+  });
+
+  it("uses fallback servers when none are configured", () => {
+    assert.deepEqual(parseResolvectlStatus(FALLBACK_ONLY), { servers: ["192.0.2.1", "2001:db8::1"], mode: "off" });
+  });
+
+  it("ignores resolved when resolv.conf bypasses its stub", () => {
+    const strict = { servers: ["192.0.2.53"], mode: "enforced" as const };
+    assert.equal(decideLinuxDnsEncryption(["127.0.0.53"], strict).encryption?.mode, "enforced");
+    const bypass = decideLinuxDnsEncryption(["192.168.1.1"], strict);
+    assert.equal(bypass.encryption?.mode, "off");
+    assert.equal(bypass.upstreams, undefined);
+    assert.deepEqual(decideLinuxDnsEncryption(["127.0.0.1"], strict), {});
   });
 });
 

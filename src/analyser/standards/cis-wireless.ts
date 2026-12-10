@@ -203,7 +203,7 @@ function checkDohDot(result: NetworkScanResult): Finding {
     description:
       "DoH/DoT encrypts DNS queries, preventing eavesdropping on browsing activity.",
     fix:
-      result.meta.platform === "linux"
+      encryption?.source === "systemd-resolved"
         ? "Set DNSOverTLS=yes in systemd-resolved with the provider's TLS name on each server (DNS=ip#hostname)."
         : "Enable DNS-over-HTTPS in the OS or browser settings.",
     evidence: encryption
