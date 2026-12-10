@@ -112,6 +112,43 @@ describe("decideLinuxVpn (#306)", () => {
   });
 });
 
+describe("review follow-ups", () => {
+  it("reports unknown when a non-ufw ruleset unit is active (non-root)", () => {
+    assert.equal(decideLinuxFirewall({ ...NON_ROOT, otherRulesetServiceActive: true }).enabled, null);
+  });
+
+  it("reports disabled when no firewall unit is active (non-root)", () => {
+    assert.equal(decideLinuxFirewall(NON_ROOT).enabled, false);
+  });
+
+  it("counts a final unconditional DROP/REJECT rule under an ACCEPT policy (root)", () => {
+    const base = { ...NON_ROOT, isRoot: true, ufwStatus: "Status: inactive\n" };
+    const rules = "-P INPUT ACCEPT\n-A INPUT -i lo -j ACCEPT\n-A INPUT -m state --state ESTABLISHED -j ACCEPT\n";
+    assert.equal(decideLinuxFirewall({ ...base, iptablesInput: rules + "-A INPUT -j DROP\n" }).enabled, true);
+    assert.equal(
+      decideLinuxFirewall({ ...base, iptablesInput: rules + "-A INPUT -j REJECT --reject-with icmp-host-prohibited\n" }).enabled,
+      true,
+    );
+    assert.equal(decideLinuxFirewall({ ...base, iptablesInput: rules + "-A INPUT -p tcp --dport 22 -j DROP\n" }).enabled, false);
+  });
+
+  it("does not treat an NM plugin VPN's parent device as the tunnel", () => {
+    const r = decideLinuxVpn({
+      ...NO_VPN,
+      upInterfaces: ["lo", "wlp2s0", "tun0"],
+      nmcliActive: "802-11-wireless:wlp2s0\nvpn:wlp2s0\n",
+      defaultRouteDev: "wlp2s0",
+    });
+    assert.equal(r.active, true);
+    assert.equal(r.fullTunnel, false);
+  });
+
+  it("does not report PPPoE or VM taps as a VPN", () => {
+    const r = decideLinuxVpn({ ...NO_VPN, upInterfaces: ["lo", "ppp0", "tap0"], defaultRouteDev: "ppp0" });
+    assert.equal(r.active, false);
+  });
+});
+
 describe("iproute2 helpers", () => {
   it("parses interface names and the default-route device", () => {
     assert.deepEqual(

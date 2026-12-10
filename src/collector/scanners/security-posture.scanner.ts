@@ -187,6 +187,11 @@ export interface LinuxFirewallProbe {
   ufwServiceActive: boolean;
   firewalldRunning: boolean;
   nftablesServiceActive: boolean;
+  /**
+   * Other units that load a ruleset a normal user cannot read:
+   * iptables/ip6tables (Arch, RHEL), netfilter-persistent (Debian).
+   */
+  otherRulesetServiceActive?: boolean;
   /** `iptables -S INPUT` stdout when it ran (root only). */
   iptablesInput?: string;
 }
@@ -224,14 +229,23 @@ export function decideLinuxFirewall(
     if (policy === "DROP" || policy === "REJECT") {
       return { enabled: true, stealthMode: policy === "DROP", backend: "iptables" };
     }
+    // ACCEPT policy closed by an unconditional final rule, e.g. `-A INPUT -j DROP`.
+    const lastRule = p.iptablesInput.trim().split("\n").filter((l) => l.startsWith("-A INPUT ")).pop();
+    const terminal = lastRule?.match(/^-A INPUT -j (DROP|REJECT)\b/)?.[1];
+    if (terminal) {
+      return { enabled: true, stealthMode: terminal === "DROP", backend: "iptables" };
+    }
   }
   if (p.isRoot) {
     // Root saw everything ufw/firewalld/iptables report and none filters.
     return { enabled: p.nftablesServiceActive ? null : false, stealthMode: false, ...(p.nftablesServiceActive ? { backend: "nftables" } : {}) };
   }
-  // Non-root: a hand-written nftables ruleset is invisible; anything else
-  // that is explicitly off or absent is a confident "disabled".
+  // Non-root: rulesets loaded by nftables/iptables/netfilter-persistent
+  // units are unreadable, so their presence means "unknown". With no
+  // firewall unit active at all, "disabled" is the confident answer (a
+  // ruleset loaded by hand outside any unit is the remaining blind spot).
   if (p.nftablesServiceActive) return { enabled: null, stealthMode: false, backend: "nftables" };
+  if (p.otherRulesetServiceActive) return { enabled: null, stealthMode: false, backend: "iptables" };
   if (p.ufwConfEnabled === undefined || p.ufwConfEnabled === false) {
     return { enabled: false, stealthMode: false, ...(p.ufwConfEnabled === false ? { backend: "ufw" } : {}) };
   }
@@ -252,10 +266,11 @@ async function scanFirewallLinux(): Promise<NetworkScanResult["security"]["firew
   } catch {
     ufwConf = undefined;
   }
-  const [ufwServiceActive, firewalldRunning, nftablesServiceActive, ufwStatus, iptablesInput] = await Promise.all([
+  const [ufwServiceActive, firewalldRunning, nftablesServiceActive, otherRulesetServiceActive, ufwStatus, iptablesInput] = await Promise.all([
     systemdActive("ufw"),
     systemdActive("firewalld"),
     systemdActive("nftables"),
+    Promise.all(["iptables", "ip6tables", "netfilter-persistent"].map(systemdActive)).then((a) => a.some(Boolean)),
     isRoot ? runAsync("ufw", ["status"]).then((r) => (r.exitCode === 0 ? r.stdout : undefined)) : undefined,
     isRoot ? runAsync("iptables", ["-S", "INPUT"]).then((r) => (r.exitCode === 0 ? r.stdout : undefined)) : undefined,
   ]);
@@ -267,13 +282,15 @@ async function scanFirewallLinux(): Promise<NetworkScanResult["security"]["firew
     ufwServiceActive,
     firewalldRunning,
     nftablesServiceActive,
+    otherRulesetServiceActive,
     iptablesInput,
   });
   return { ...decided, autoAllowSigned: false, autoAllowDownloaded: false };
 }
 
 /** Interfaces created by common VPN clients. */
-const VPN_IFACE = /^(tun\d+|tap\d+|wg\d+|tailscale\d*|nordlynx|proton\d*|mullvad\S*|ppp\d+)$/;
+// ppp/tap are deliberately excluded: PPPoE, mobile broadband and VM taps use them.
+const VPN_IFACE = /^(tun\d+|wg\d+|tailscale\d*|nordlynx|proton\d*|mullvad\S*)$/;
 
 export interface LinuxVpnProbe {
   /** Interface names that are up, from `ip -o link show up`. */
@@ -302,13 +319,18 @@ export function parseRouteGetDev(out: string): string | undefined {
 }
 
 export function decideLinuxVpn(p: LinuxVpnProbe): NetworkScanResult["security"]["vpn"] {
-  const nmVpnDevs: string[] = [];
+  // NM `wireguard` connections name their own interface; NM `vpn` plugin
+  // connections (OpenVPN, openconnect...) report the parent device (e.g. the
+  // Wi-Fi card), so they only prove a VPN is up and never match the route.
+  const nmWireguardDevs: string[] = [];
+  let nmPluginVpn = false;
   for (const line of p.nmcliActive.split("\n")) {
     const [type, dev] = line.split(":");
-    if (type === "vpn" || type === "wireguard") nmVpnDevs.push(dev ?? "");
+    if (type === "wireguard" && dev) nmWireguardDevs.push(dev);
+    if (type === "vpn") nmPluginVpn = true;
   }
   const tunnels = p.upInterfaces.filter((i) => VPN_IFACE.test(i));
-  const allTunnels = [...new Set([...tunnels, ...nmVpnDevs.filter(Boolean)])];
+  const allTunnels = [...new Set([...tunnels, ...nmWireguardDevs])];
 
   let provider: string | undefined;
   if (allTunnels.some((t) => t.startsWith("tailscale"))) provider = "Tailscale";
@@ -318,17 +340,21 @@ export function decideLinuxVpn(p: LinuxVpnProbe): NetworkScanResult["security"][
   else if (allTunnels.some((t) => t.startsWith("wg")) || /wireguard/i.test(p.processes)) provider = "WireGuard";
   else if (/openvpn/i.test(p.processes) || allTunnels.some((t) => /^(tun|tap)/.test(t))) provider = "OpenVPN";
 
-  const tailscaleOnly = allTunnels.length > 0 && allTunnels.every((t) => t.startsWith("tailscale"));
+  if (!provider && nmPluginVpn) provider = "NetworkManager VPN";
+
+  const tailscaleOnly = !nmPluginVpn && allTunnels.length > 0 && allTunnels.every((t) => t.startsWith("tailscale"));
   const tailscaleDown = tailscaleOnly && p.tailscale !== undefined && p.tailscale.backendState !== "Running";
-  const active = allTunnels.length > 0 && !tailscaleDown;
+  const active = (allTunnels.length > 0 || nmPluginVpn) && !tailscaleDown;
 
   if (!active) {
-    const installed = allTunnels.length > 0 || p.processes.trim().length > 0;
+    const installed = allTunnels.length > 0 || nmPluginVpn || p.processes.trim().length > 0;
     return { installed, active: false, ...(provider ? { provider } : {}) };
   }
 
   const fullTunnel =
-    p.defaultRouteDev !== undefined
+    allTunnels.length === 0
+      ? undefined // NM plugin VPN with no recognisable tunnel interface
+      : p.defaultRouteDev !== undefined
       ? allTunnels.includes(p.defaultRouteDev)
       : tailscaleOnly && p.tailscale
         ? p.tailscale.exitNode
