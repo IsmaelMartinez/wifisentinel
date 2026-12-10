@@ -66,6 +66,20 @@ describe("scan index source fields", () => {
     rmSync(storeDir, { recursive: true, force: true });
   });
 
+  it("refuses to save a record whose timestamp or id would escape the store", () => {
+    const hostile = makeScan({ scanId: "aaaaaaaa-1111", timestamp: "2026-07-01T10:00:00.000Z" });
+    hostile.meta.timestamp = "../../../escaped/x";
+    assert.throws(() => save(hostile), /unsafe id or timestamp/);
+
+    const hostileId = makeScan({ scanId: "aaaaaaaa-1111", timestamp: "2026-07-01T10:00:00.000Z" });
+    hostileId.meta.scanId = "../../x";
+    assert.throws(() => save(hostileId), /unsafe id or timestamp/);
+
+    // Nothing was written, inside the store or next to it.
+    assert.equal(listScans().length, 0);
+    assert.deepEqual(readdirSync(storeDir).filter((f) => f !== "wifisentinel"), []);
+  });
+
   it("records platform and partial in the index on save", () => {
     save(makeScan({ scanId: "aaaaaaaa-1111", timestamp: "2026-07-01T10:00:00.000Z", partial: true }));
     save(makeScan({ scanId: "bbbbbbbb-2222", timestamp: "2026-07-01T11:00:00.000Z", platform: "darwin" }));

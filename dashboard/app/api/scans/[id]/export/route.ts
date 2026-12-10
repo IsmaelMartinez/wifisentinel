@@ -10,7 +10,9 @@ export async function GET(
     const { id } = await params;
     const stored = getScan(id);
     const html = renderHtmlReport(stored);
-    const date = stored.scan.meta.timestamp.split("T")[0];
+    // The timestamp comes from the stored record (possibly an imported file),
+    // so keep only filename-safe characters before it reaches a header.
+    const date = stored.scan.meta.timestamp.split("T")[0].replace(/[^0-9A-Za-z-]/g, "").slice(0, 32) || "scan";
 
     return new NextResponse(html, {
       headers: {

@@ -19,7 +19,7 @@ const MAC_OCTET = /^[0-9a-f]{1,2}$/;
  * addresses.
  *
  * Octets are allowed 1–2 hex digits so callers may pass raw macOS/BSD `arp`
- * output (e.g. `48:22:54:b:d0:90`) as well as normalised MACs.
+ * output (e.g. `48:22:54:a:bb:cc`) as well as normalised MACs.
  * Broadcast/all-zero are rejected by value, independent of padding.
  */
 export function isTrackableMac(mac: string): boolean {

@@ -6,7 +6,7 @@ Wi-Fi:
       Interfaces:
         en0:
           Card Type: Wi-Fi  (0x14E4, 0x4387)
-          MAC Address: a6:2c:10:3b:5f:f5
+          MAC Address: a6:bb:cc:dd:ee:f5
           Locale: Unknown
           Country Code: GB
           Supported PHY Modes: 802.11 a/b/g/n/ac/ax/be

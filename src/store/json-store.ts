@@ -101,6 +101,11 @@ export function createJsonStore<E, S>(config: JsonStoreConfig<E, S>): JsonStore<
     ensureDirs();
     const { id, timestamp } = config.keyOf(stored);
     const filename = makeFilename(timestamp, id);
+    // The name is built from record fields; refuse anything that could leave
+    // the data directory (the same check `fileFor` applies on read).
+    if (!SAFE_FILENAME.test(filename)) {
+      throw new Error(`Refusing to save ${config.noun.toLowerCase()}: unsafe id or timestamp.`);
+    }
     writeFileAtomic(join(dataPath(), filename), JSON.stringify(stored, null, 2));
     const entry = config.toEntry(stored, filename);
 

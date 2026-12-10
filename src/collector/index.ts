@@ -24,6 +24,7 @@ import {
 import { lookupVendor } from "./oui-lookup.js";
 import { detectNetwork } from "./platform/bootstrap.js";
 import { ScanEventEmitter } from "./scan-events.js";
+import { sanitiseDeep } from "./sanitise.js";
 
 export interface ScanOptions {
   timeout?: number;
@@ -271,8 +272,10 @@ export async function collectNetworkScan(
     const duration = Date.now() - startTime;
     recordScanDuration("total", duration);
 
-    // Step 8: Assemble result
-    const result: NetworkScanResult = {
+    // Step 8: Assemble result. SSIDs, PTR and mDNS names and service banners
+    // are chosen by whoever is on the network, so strip terminal control
+    // characters here, before the result is printed, stored or exported.
+    const result: NetworkScanResult = sanitiseDeep<NetworkScanResult>({
       meta: {
         scanId,
         timestamp: new Date().toISOString(),
@@ -302,7 +305,7 @@ export async function collectNetworkScan(
       intrusionIndicators,
       deauthDetection,
       speed,
-    };
+    });
 
     emitter?.scanComplete(scanId, hosts.length);
 

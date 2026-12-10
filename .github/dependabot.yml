@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week before proposing a new release, so a compromised or yanked
+    # version is usually caught upstream before it can be auto-merged here.
+    # Security updates are not delayed by cooldown.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     labels:
       - dependencies
@@ -38,6 +43,11 @@ updates:
     directory: /dashboard
     schedule:
       interval: weekly
+    # Wait a week before proposing a new release, so a compromised or yanked
+    # version is usually caught upstream before it can be auto-merged here.
+    # Security updates are not delayed by cooldown.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     labels:
       - dependencies
@@ -77,6 +87,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week before proposing a new release, so a compromised or yanked
+    # version is usually caught upstream before it can be auto-merged here.
+    # Security updates are not delayed by cooldown.
+    cooldown:
+      default-days: 7
     labels:
       - ci
     groups:
