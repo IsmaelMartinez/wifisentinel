@@ -50,7 +50,7 @@ function checkChannelSelection(result: NetworkScanResult): Finding {
     id: "IEEE-2.1",
     title: "Channel selection",
     severity: "low",
-    status: highBand ? "pass" : nonOverlapping ? "partial" : "fail",
+    status: ch === 0 ? "not-applicable" : highBand ? "pass" : nonOverlapping ? "partial" : "fail",
     description:
       "5 GHz and 6 GHz bands offer more non-overlapping channels and less interference. On 2.4 GHz, only channels 1, 6, and 11 should be used.",
     ok: "No action needed — using 5/6 GHz band.",
@@ -98,12 +98,22 @@ function checkBandSelection(result: NetworkScanResult): Finding {
     id: "IEEE-2.3",
     title: "Frequency band",
     severity: "low",
-    status: highBand ? "pass" : "partial",
+    status: band === "unknown" ? "not-applicable" : highBand ? "pass" : "partial",
     description:
       "5 GHz and 6 GHz bands provide more capacity, less interference, and better security than 2.4 GHz.",
     fix: "Prefer 5 GHz band when available for reduced congestion and higher throughput.",
     evidence: `Band: ${result.wifi.band}`,
   });
+}
+
+/**
+ * 0 is the "no reading" sentinel for signal/noise/tx rate/channel: Linux and
+ * Android never report a noise floor, and a missing `iw` leaves the rest
+ * unset. A real dBm reading is always negative, and a real rate or channel
+ * is always positive.
+ */
+export function hasSnrReading(wifi: NetworkScanResult["wifi"]): boolean {
+  return wifi.signal !== 0 && wifi.noise !== 0;
 }
 
 function checkSignalQuality(result: NetworkScanResult): Finding {
@@ -113,7 +123,7 @@ function checkSignalQuality(result: NetworkScanResult): Finding {
     title: "Signal-to-noise ratio",
     severity: "medium",
     // SNR thresholds: >30 excellent, 20-30 good, 10-20 fair, <10 poor
-    status: threshold(snr, 25, 15),
+    status: hasSnrReading(result.wifi) ? threshold(snr, 25, 15) : "not-applicable",
     description:
       "Adequate SNR is required for reliable data transmission. Below 15 dB, error rates increase significantly.",
     fix: "Reduce distance to the access point, eliminate interference sources, or add repeaters.",
@@ -128,7 +138,7 @@ function checkSignalStrength(result: NetworkScanResult): Finding {
     title: "Signal strength (RSSI)",
     severity: "medium",
     // Signal thresholds: > -50 excellent, -50 to -67 good, -67 to -80 fair, < -80 poor
-    status: threshold(signal, -60, -75),
+    status: signal === 0 ? "not-applicable" : threshold(signal, -60, -75),
     description:
       "Signal strength below -75 dBm results in degraded performance, increased retransmissions, and potential disconnections.",
     fix: "Move closer to the access point or add additional access points for coverage.",
@@ -161,7 +171,7 @@ function checkTransmitRate(result: NetworkScanResult): Finding {
     id: "IEEE-3.3",
     title: "Transmit rate",
     severity: "low",
-    status: threshold(txRate, 200, 50),
+    status: txRate === 0 ? "not-applicable" : threshold(txRate, 200, 50),
     description:
       "The negotiated transmit rate reflects link quality. Low rates indicate poor conditions or legacy protocol negotiation.",
     fix: "Investigate signal quality, interference, and protocol negotiation.",
@@ -176,7 +186,14 @@ function checkNearbyNetworkDensity(result: NetworkScanResult): Finding {
     id: "IEEE-5.1",
     title: "Co-channel interference",
     severity: "medium",
-    status: sameChannel === 0 ? "pass" : sameChannel <= 3 ? "partial" : "fail",
+    status:
+      result.wifi.channel === 0
+        ? "not-applicable"
+        : sameChannel === 0
+          ? "pass"
+          : sameChannel <= 3
+            ? "partial"
+            : "fail",
     description:
       "Multiple networks on the same channel cause co-channel interference, reducing throughput and reliability.",
     fix: "Switch to a less congested channel or move to 5 GHz band.",

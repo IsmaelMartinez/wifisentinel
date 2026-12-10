@@ -118,7 +118,9 @@ function renderWifiDetails(result: NetworkScanResult): string {
     row(`  Signal       ${signalBar(w.signal)}`),
   ];
   lines.push(
-    row(`  Noise        ${chalk.dim(`${w.noise} dBm`)}   SNR: ${chalk.bold(String(w.snr))} dB  →  ${snrLabel(w.snr)}`),
+    w.noise !== 0 && w.signal !== 0
+      ? row(`  Noise        ${chalk.dim(`${w.noise} dBm`)}   SNR: ${chalk.bold(String(w.snr))} dB  →  ${snrLabel(w.snr)}`)
+      : row(`  Noise        ${chalk.dim("not reported by this platform")}   SNR: ${chalk.dim("n/a")}`),
     row(`  TX Rate      ${chalk.dim(`${w.txRate} Mbps`)}`),
     row(`  MAC Random   ${w.macRandomised ? TEAL("enabled") : AMBER("disabled")}`),
     row(`  Country      ${chalk.dim(w.countryCode)}`),

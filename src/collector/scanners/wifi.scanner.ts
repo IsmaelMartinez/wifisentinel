@@ -187,21 +187,129 @@ export function parseNetworksetup(output: string): Partial<WifiResult> {
 // Linux WiFi helpers
 // ---------------------------------------------------------------------------
 
-function bandFromFrequency(freqMhz: number): string {
+export function bandFromFrequency(freqMhz: number): string {
   if (freqMhz < 3000) return "2.4GHz";
-  if (freqMhz <= 6000) return "5GHz";
+  if (freqMhz < 5925) return "5GHz";
   return "6GHz";
 }
 
-function channelFromFrequency(freqMhz: number): number {
+export function channelFromFrequency(freqMhz: number): number {
   if (freqMhz >= 2412 && freqMhz <= 2484) {
     if (freqMhz === 2484) return 14;
     return (freqMhz - 2407) / 5;
   }
-  if (freqMhz >= 5170 && freqMhz <= 5825) {
+  if (freqMhz >= 5170 && freqMhz <= 5895) {
     return (freqMhz - 5000) / 5;
   }
+  if (freqMhz >= 5955 && freqMhz <= 7115) {
+    return (freqMhz - 5950) / 5;
+  }
   return 0;
+}
+
+/**
+ * NetworkManager reports signal as a 0-100 percentage, from two different
+ * linear maps. The connected AP is refreshed from nl80211
+ * (`nl80211_xbm_to_percent`: dBm clamped to [-90, -20], pct = dBm + 120);
+ * scan-list entries come from wpa_supplicant (`nm_wifi_utils_level_to_quality`:
+ * dBm clamped to [-100, -40], pct = 100 - (-40 - dBm) / 0.6). Invert the
+ * right one so stored signal fields are dBm. NaN (no reading) stays 0.
+ */
+export function nmcliPercentToDbm(percent: number, source: "link" | "scan" = "scan"): number {
+  if (!Number.isFinite(percent)) return 0;
+  const pct = Math.max(0, Math.min(100, Math.round(percent)));
+  if (source === "link") return Math.max(-90, pct - 120);
+  return Math.round(-40 - 0.6 * (100 - pct));
+}
+
+/**
+ * Negotiated tx bitrate in Mbit/s from NetworkManager's
+ * Device.Wireless.Bitrate (kbit/s) over D-Bus, readable without root. nmcli's
+ * RATE column is the AP's maximum advertised rate, not the link rate.
+ */
+export function parseBusctlBitrate(output: string): number {
+  const m = output.match(/^u\s+(\d+)/m);
+  return m ? Math.round(parseInt(m[1], 10) / 100) / 10 : 0;
+}
+
+async function nmLinkBitrate(iface: string): Promise<number> {
+  const dev = await runAsync("busctl", [
+    "call", "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager",
+    "org.freedesktop.NetworkManager", "GetDeviceByIpIface", "s", iface,
+  ]);
+  const path = dev.stdout.match(/^o\s+"([^"]+)"/m)?.[1];
+  if (dev.exitCode !== 0 || !path) return 0;
+  const rate = await runAsync("busctl", [
+    "get-property", "org.freedesktop.NetworkManager", path,
+    "org.freedesktop.NetworkManager.Device.Wireless", "Bitrate",
+  ]);
+  return rate.exitCode === 0 ? parseBusctlBitrate(rate.stdout) : 0;
+}
+
+/** Split one `nmcli -t` line, honouring `\:` and `\\` escapes. */
+export function splitNmcliTerse(line: string): string[] {
+  const fields: string[] = [];
+  let cur = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === "\\" && i + 1 < line.length) {
+      cur += line[++i];
+    } else if (ch === ":") {
+      fields.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur);
+  return fields;
+}
+
+export const NMCLI_WIFI_FIELDS = "IN-USE,DEVICE,SSID,BSSID,CHAN,FREQ,RATE,SIGNAL,SECURITY";
+/** BANDWIDTH needs NetworkManager >= 1.44; older nmcli rejects the field list. */
+export const NMCLI_WIFI_FIELDS_WITH_WIDTH = `${NMCLI_WIFI_FIELDS},BANDWIDTH`;
+
+export interface NmcliWifiRow {
+  inUse: boolean;
+  /** The Wi-Fi device that saw this AP. */
+  device: string;
+  ssid: string | null;
+  bssid: string;
+  channel: number;
+  freqMhz: number;
+  /** The AP's maximum advertised rate, not the negotiated link rate. */
+  maxRateMbps: number;
+  signalDbm: number;
+  security: string;
+  /** e.g. "80MHz"; undefined when nmcli did not report it. */
+  width?: string;
+}
+
+/** Parse `nmcli -t -f ${NMCLI_WIFI_FIELDS} device wifi list` output. */
+export function parseNmcliWifiList(output: string): NmcliWifiRow[] {
+  const rows: NmcliWifiRow[] = [];
+  for (const line of output.split("\n")) {
+    if (!line.trim()) continue;
+    const f = splitNmcliTerse(line);
+    if (f.length < 9) continue;
+    const [inUse, device, ssid, bssid, chan, freq, rate, signal, sec, bandwidth] = f;
+    const widthMhz = bandwidth ? parseInt(bandwidth, 10) : NaN;
+    const isInUse = inUse.trim() === "*";
+    rows.push({
+      inUse: isInUse,
+      device,
+      ssid: ssid || null,
+      bssid: bssid.trim(),
+      channel: parseInt(chan, 10) || 0,
+      freqMhz: parseInt(freq, 10) || 0,
+      maxRateMbps: parseFloat(rate) || 0,
+      signalDbm: nmcliPercentToDbm(parseInt(signal, 10), isInUse ? "link" : "scan"),
+      // nmcli prints an empty SECURITY field for open networks.
+      security: normaliseSecurity(sec === "" ? "Open" : sec),
+      ...(widthMhz > 0 ? { width: `${widthMhz}MHz` } : {}),
+    });
+  }
+  return rows;
 }
 
 function isLocallyAdministeredMac(mac: string): boolean {
@@ -237,9 +345,6 @@ async function scanWifiLinux(iface: string): Promise<WifiResult> {
     if (txMatch) txRate = parseFloat(txMatch[1]);
   }
 
-  const channel = frequency ? channelFromFrequency(frequency) : 0;
-  const band = frequency ? bandFromFrequency(frequency) : "unknown";
-
   // MAC randomisation check
   const linkShowResult = await runAsync("ip", ["link", "show", iface]);
   let macRandomised = false;
@@ -250,49 +355,54 @@ async function scanWifiLinux(iface: string): Promise<WifiResult> {
     macRandomised = isLocallyAdministeredMac(macShowMatch[1]);
   }
 
-  // Nearby networks and security via nmcli
+  // Nearby networks and security via nmcli (unprivileged). nmcli also
+  // reports the in-use network, which stands in for `iw` when it is absent.
   let security = "Unknown";
   const nearbyNetworks: NearbyNetwork[] = [];
 
-  const nmcliResult = await runAsync("nmcli", [
-    "-t",
-    "-f",
-    "SSID,SECURITY,SIGNAL,CHAN,MODE,BSSID",
-    "device",
-    "wifi",
-    "list",
-  ]);
+  // `iface` is the default-route interface, which is not the Wi-Fi card
+  // behind a VPN, dock or Ethernet (nmcli then exits 10), so fall back to
+  // all Wi-Fi devices; and to the pre-1.44 field list without BANDWIDTH.
+  const attempts: string[][] = [
+    [NMCLI_WIFI_FIELDS_WITH_WIDTH, "ifname", iface],
+    [NMCLI_WIFI_FIELDS_WITH_WIDTH],
+    [NMCLI_WIFI_FIELDS, "ifname", iface],
+    [NMCLI_WIFI_FIELDS],
+  ];
+  let nmcliResult = { exitCode: 1, stdout: "", stderr: "" } as Awaited<ReturnType<typeof runAsync>>;
+  for (const [fields, ...scope] of attempts) {
+    nmcliResult = await runAsync("nmcli", ["-t", "-f", fields, "device", "wifi", "list", ...scope]);
+    if (nmcliResult.exitCode === 0) break;
+  }
+  let width: string | undefined;
 
   if (nmcliResult.exitCode === 0 && nmcliResult.stdout.length > 0) {
-    for (const line of nmcliResult.stdout.split("\n")) {
-      if (!line.trim()) continue;
-      // nmcli -t uses : as delimiter, but BSSID contains colons escaped as \:
-      const unescaped = line.replace(/\\:/g, "\uFFFF");
-      const parts = unescaped.split(":");
-      const netSsid = parts[0]?.replace(/\uFFFF/g, ":") || null;
-      // nmcli prints an empty SECURITY field for open networks \u2014 only a
-      // missing field (short line) is genuinely unknown.
-      const secRaw = parts[1]?.replace(/\uFFFF/g, ":");
-      const netSecurity = normaliseSecurity(
-        secRaw === undefined ? "Unknown" : secRaw === "" ? "Open" : secRaw
-      );
-      const netSignal = parseInt(parts[2] ?? "0", 10);
-      const netChannel = parseInt(parts[3] ?? "0", 10);
-      const netBssid = parts[5]?.replace(/\uFFFF/g, ":").trim() || undefined;
-
-      if (netSsid === ssid && netBssid?.toLowerCase() === bssid.toLowerCase()) {
-        security = netSecurity;
-      } else if (netSsid) {
-        nearbyNetworks.push({
-          ssid: netSsid,
-          bssid: netBssid,
-          security: netSecurity,
-          protocol: "Unknown",
-          channel: netChannel,
-          signal: netSignal,
-          noise: 0,
-        });
+    const rows = parseNmcliWifiList(nmcliResult.stdout);
+    const current =
+      rows.find((r) => r.inUse) ??
+      rows.find((r) => r.ssid === ssid && r.bssid.toLowerCase() === bssid.toLowerCase());
+    if (current) {
+      security = current.security;
+      width = current.width;
+      if (!bssid) {
+        ssid = current.ssid;
+        bssid = current.bssid;
+        frequency = current.freqMhz;
+        signal = current.signalDbm;
+        txRate = await nmLinkBitrate(current.device || iface);
       }
+    }
+    for (const row of rows) {
+      if (row === current || !row.ssid) continue;
+      nearbyNetworks.push({
+        ssid: row.ssid,
+        bssid: row.bssid || undefined,
+        security: row.security,
+        protocol: "Unknown",
+        channel: row.channel,
+        signal: row.signalDbm,
+        noise: 0,
+      });
     }
   } else {
     // Fallback: try iw scan (may need sudo, fail gracefully)
@@ -333,6 +443,9 @@ async function scanWifiLinux(iface: string): Promise<WifiResult> {
     }
   }
 
+  const channel = frequency ? channelFromFrequency(frequency) : 0;
+  const band = frequency ? bandFromFrequency(frequency) : "unknown";
+
   return {
     ...defaults,
     ssid,
@@ -340,6 +453,7 @@ async function scanWifiLinux(iface: string): Promise<WifiResult> {
     protocol: "Unknown",
     channel,
     band,
+    ...(width ? { width } : {}),
     security,
     signal,
     noise: 0,
