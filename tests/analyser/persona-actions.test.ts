@@ -22,7 +22,13 @@ function scans(): NetworkScanResult[] {
   firewallOn.intrusionIndicators = undefined;
   const crowded = cleanScan();
   crowded.network.hosts = Array.from({ length: 21 }, (_, i) => ({ ip: `10.0.0.${i}`, mac: `m${i}`, vendor: "V" }));
-  return [noisyScan(), firewallOn, crowded];
+  const opportunisticDns = cleanScan();
+  opportunisticDns.network.dns = {
+    ...opportunisticDns.network.dns,
+    dohDotEnabled: false,
+    encryption: { mode: "opportunistic", source: "systemd-resolved" },
+  };
+  return [noisyScan(), firewallOn, crowded, opportunisticDns];
 }
 
 function insight(id: string, severity: Insight["severity"], recommendation = `fix ${id}`): Insight {
@@ -62,7 +68,7 @@ describe("persona references", () => {
       }
     }
     // Guard against the fixtures silently stopping to exercise the personas.
-    assert.equal(seen.size, 62, "fixtures no longer raise every Wi-Fi persona insight");
+    assert.equal(seen.size, 63, "fixtures no longer raise every Wi-Fi persona insight");
   });
 });
 

@@ -188,7 +188,7 @@ function renderDnsAudit(result: NetworkScanResult): string {
     row(""),
     row(`  Servers      ${dns.servers.join("  ")}`),
     row(`  DNSSEC       ${dns.dnssecSupported ? TEAL("supported") : AMBER("not supported")}`),
-    row(`  DoH / DoT    ${dns.dohDotEnabled ? TEAL("enabled") : chalk.dim("not detected")}`),
+    row(`  DoH / DoT    ${dns.dohDotEnabled ? TEAL("enabled") : dns.encryption?.mode === "opportunistic" ? chalk.yellow("opportunistic") : chalk.dim("not detected")}`),
     row(`  Hijack test  ${hijackColor(dns.hijackTestResult.toUpperCase())}`),
     row(""),
   ];

@@ -116,6 +116,18 @@ export const NetworkScanResult = z.object({
       anomalies: z.array(z.string()),
       dnssecSupported: z.boolean(),
       dohDotEnabled: z.boolean(),
+      /**
+       * How the system resolver encrypts upstream queries, when it can be
+       * read (systemd-resolved). Absent: only the macOS IP heuristic ran.
+       * "enforced" = strict DoT/DoH; "opportunistic" = tries TLS but falls
+       * back to plaintext without authenticating the server.
+       */
+      encryption: z
+        .object({
+          mode: z.enum(["enforced", "opportunistic", "off"]),
+          source: z.string(),
+        })
+        .optional(),
       hijackTestResult: z.enum(["clean", "intercepted", "unknown"]),
     }),
     hosts: z.array(Host),

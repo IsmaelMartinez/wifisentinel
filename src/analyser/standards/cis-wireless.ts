@@ -197,15 +197,22 @@ function checkDnssec(result: NetworkScanResult): Finding {
 
 function checkDohDot(result: NetworkScanResult): Finding {
   const enabled = result.network.dns.dohDotEnabled;
+  const encryption = result.network.dns.encryption;
+  const opportunistic = !enabled && encryption?.mode === "opportunistic";
   return check({
     id: "CIS-W-4.3",
     title: "DNS over HTTPS/TLS enabled",
     severity: "low",
-    status: enabled ? "pass" : "fail",
+    status: enabled ? "pass" : opportunistic ? "partial" : "fail",
     description:
       "DoH/DoT encrypts DNS queries, preventing eavesdropping on browsing activity.",
-    fix: "Enable DNS-over-HTTPS in the OS or browser settings.",
-    evidence: `DoH/DoT: ${enabled ? "enabled" : "disabled"}`,
+    fix:
+      encryption?.source === "systemd-resolved"
+        ? "Set DNSOverTLS=yes in systemd-resolved with the provider's TLS name on each server (DNS=ip#hostname)."
+        : "Enable DNS-over-HTTPS in the OS or browser settings.",
+    evidence: encryption
+      ? `DNS over TLS: ${encryption.mode} (${encryption.source})`
+      : `DoH/DoT: ${enabled ? "enabled (inferred from resolver address)" : "disabled"}`,
   });
 }
 
