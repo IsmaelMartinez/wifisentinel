@@ -167,8 +167,8 @@ export function renderHtmlReport(stored: StoredScan): string {
       <p>Security: ${esc(scan.wifi.security)}</p>
     </div>
     <div>
-      <p>Signal: ${scan.wifi.signal} dBm / Noise: ${scan.wifi.noise} dBm</p>
-      <p>SNR: ${scan.wifi.snr} dB</p>
+      <p>Signal: ${scan.wifi.signal} dBm / Noise: ${scan.wifi.noise !== 0 ? `${scan.wifi.noise} dBm` : "not reported"}</p>
+      <p>SNR: ${scan.wifi.noise !== 0 && scan.wifi.signal !== 0 ? `${scan.wifi.snr} dB` : "n/a"}</p>
       <p>TX Rate: ${scan.wifi.txRate} Mbps</p>
     </div>
   </div>
