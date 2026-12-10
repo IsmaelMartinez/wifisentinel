@@ -54,6 +54,15 @@ describe("platform-aware wording (#309)", () => {
     assert.match(text, /sudo ufw enable/);
   });
 
+  it("gives Linux stealth advice instead of a macOS settings toggle", () => {
+    const scan = cleanScan();
+    scan.meta.platform = "linux";
+    scan.security.firewall = { ...scan.security.firewall, enabled: true, stealthMode: false, backend: "ufw" };
+    const rt = analyseAsRedTeam(scan).insights.find((i) => i.id === "rt-stealth-mode-off");
+    assert.match(rt?.recommendation ?? "", /before\.rules/);
+    assert.match(scoreCisWireless(scan).findings.find((f) => f.id === "CIS-W-2.2")?.recommendation ?? "", /before\.rules/);
+  });
+
   it("keeps the macOS wording on macOS", () => {
     const scan = noisyScan();
     scan.meta.platform = "darwin";

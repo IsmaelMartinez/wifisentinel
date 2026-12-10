@@ -1,4 +1,4 @@
-import { firewallLabel, vpnDetail, vpnGapTitle, vpnProtectsTraffic } from "../host-controls.js";
+import { firewallLabel, stealthHint, vpnDetail, vpnGapTitle, vpnProtectsTraffic } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import type { Insight, PersonaAnalysis, PersonaSpec } from "./types.js";
@@ -116,8 +116,11 @@ export function analyseAsRedTeam(result: NetworkScanResult): PersonaAnalysis {
       severity: "medium",
       category: "reconnaissance",
       description: `Without stealth mode the host responds to probing, confirming its existence and making service enumeration trivial during reconnaissance.`,
-      technicalDetail: `Firewall is enabled but stealth mode is off. The host will respond to ICMP echo and closed-port RST packets.`,
-      recommendation: "Enable stealth mode in the firewall settings.",
+      technicalDetail:
+        result.meta.platform === "linux"
+          ? `Firewall is enabled but the host still answers ICMP echo, confirming it is online.`
+          : `Firewall is enabled but stealth mode is off. The host will respond to ICMP echo and closed-port RST packets.`,
+      recommendation: stealthHint(result),
       affectedAssets: [result.meta.hostname],
       references: ["CIS-W-2.2"],
     });

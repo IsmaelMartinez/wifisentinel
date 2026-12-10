@@ -24,6 +24,18 @@ export function enableFirewallHint(result: NetworkScanResult): string {
   }
 }
 
+/**
+ * Platform-specific instruction for "stealth mode". Linux has no single
+ * switch: ufw already drops unsolicited inbound packets by default but
+ * answers ICMP echo unless before.rules is changed.
+ */
+export function stealthHint(result: NetworkScanResult): string {
+  if (result.meta.platform === "linux") {
+    return "Keep the default inbound policy at DROP and stop answering ICMP echo (ufw: change the echo-request rule in /etc/ufw/before.rules to DROP).";
+  }
+  return "Enable stealth mode in firewall settings.";
+}
+
 /** One-line evidence string for the firewall state, including unknown. */
 export function firewallState(fw: Firewall): string {
   return fw.enabled === null ? "unknown (could not be read; re-run with sudo)" : fw.enabled ? "enabled" : "disabled";

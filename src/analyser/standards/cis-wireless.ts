@@ -1,4 +1,4 @@
-import { enableFirewallHint, firewallState, vpnDetail, vpnProtectsTraffic } from "../host-controls.js";
+import { enableFirewallHint, firewallState, stealthHint, vpnDetail, vpnProtectsTraffic } from "../host-controls.js";
 import type { NetworkScanResult } from "../../collector/schema/scan-result.js";
 import { classifySecurity } from "../security.js";
 import {
@@ -119,7 +119,7 @@ function checkStealthMode(result: NetworkScanResult): Finding {
     status: result.security.firewall.enabled === null ? "not-applicable" : stealth ? "pass" : "fail",
     description:
       "Stealth mode prevents the system from responding to probe requests, making it less visible on the network.",
-    fix: "Enable stealth mode in firewall settings.",
+    fix: stealthHint(result),
     evidence: `Stealth mode: ${stealth ? "enabled" : "disabled"}`,
   });
 }
