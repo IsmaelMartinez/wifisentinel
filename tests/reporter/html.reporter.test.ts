@@ -81,4 +81,19 @@ describe("renderHtmlReport", () => {
     assert.ok(html.includes(`<td>${ESCAPED}-2</td>`));
     assert.ok(html.includes(`SSID: ${ESCAPED}`), "rogue-AP finding shows the escaped SSID");
   });
+
+  it("escapes a hostile timestamp in the title", () => {
+    // A stored record can come from an imported file, so the timestamp is not
+    // guaranteed to be a date by the time it is rendered.
+    const scan = scanWithSsid("Home");
+    scan.meta.timestamp = `</title>${XSS}`;
+    const html = renderHtmlReport({
+      scan,
+      compliance: scoreAllStandards(scan),
+      analysis: analyseAllPersonas(scan),
+    });
+
+    assert.ok(!html.includes("<script"), "report must not contain a raw <script> tag");
+    assert.ok(html.includes(`— &lt;/title&gt;${ESCAPED}</title>`), "title shows the escaped timestamp");
+  });
 });

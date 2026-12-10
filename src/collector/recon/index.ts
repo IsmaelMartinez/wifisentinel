@@ -7,6 +7,7 @@ import { scanWhois } from "./whois.recon.js";
 import { scanCrt } from "./crt.recon.js";
 import { reconShodan } from "./shodan.recon.js";
 import { reconCensys } from "./censys.recon.js";
+import { sanitiseDeep } from "../sanitise.js";
 
 export type { ReconResult } from "./schema.js";
 
@@ -67,10 +68,12 @@ export async function collectRecon(domain: string, options: ReconOptions = {}): 
   const duration = Date.now() - startTime;
   log(`Recon complete in ${duration}ms`);
 
-  return {
+  // Header values, whois fields and certificate names are chosen by the
+  // target, so strip terminal control characters before anything prints them.
+  return sanitiseDeep({
     meta: { reconId, timestamp: new Date().toISOString(), duration, domain },
     dns, tls, headers, whois, crt,
     ...(shodan !== undefined ? { shodan } : {}),
     ...(censys !== undefined ? { censys } : {}),
-  };
+  });
 }

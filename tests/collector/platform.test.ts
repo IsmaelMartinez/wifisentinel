@@ -18,21 +18,21 @@ import { countNetstat } from "../../src/collector/scanners/connection.scanner.js
 import { detectScanPatterns } from "../../src/collector/scanners/intrusion-detection.scanner.js";
 import { resolveAllTools, resolveCapability, toolchainSummary } from "../../src/collector/tool-resolver.js";
 
-const MACOS_ARP = `vodafone.powerhub (192.168.1.1) at 60:d8:a4:37:7e:2e on en0 ifscope [ethernet]
-? (192.168.1.40) at 48:22:54:b:d0:90 on en0 ifscope [ethernet]
+const MACOS_ARP = `router.example (192.168.1.1) at 00:00:5e:00:53:01 on en0 ifscope [ethernet]
+? (192.168.1.40) at 48:22:54:a:bb:cc on en0 ifscope [ethernet]
 ? (192.168.1.77) at (incomplete) on en0 ifscope [ethernet]
 mdns.mcast.net (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]`;
 
-const LINUX_ARP = `_gateway (192.168.1.1) at 60:d8:a4:37:7e:2e [ether] on wlp2s0
-? (192.168.1.40) at 48:22:54:0b:d0:90 [ether] on wlp2s0
+const LINUX_ARP = `_gateway (192.168.1.1) at 00:00:5e:00:53:01 [ether] on wlp2s0
+? (192.168.1.40) at 48:22:54:0a:bb:cc [ether] on wlp2s0
 ? (192.168.1.77) at <incomplete> on wlp2s0
-? (192.168.1.2) at 48:22:54:0b:d0:91 [ether] PERM on wlp2s0
+? (192.168.1.2) at 48:22:54:0a:bb:cd [ether] PERM on wlp2s0
 ? (224.0.0.251) at 01:00:5e:00:00:fb [ether] PERM on wlp2s0`;
 
 describe("platform/arp", () => {
   const expected = (iface: string) => [
-    { ip: "192.168.1.1", mac: "60:d8:a4:37:7e:2e", iface },
-    { ip: "192.168.1.40", mac: "48:22:54:0b:d0:90", iface },
+    { ip: "192.168.1.1", mac: "00:00:5e:00:53:01", iface },
+    { ip: "192.168.1.40", mac: "48:22:54:0a:bb:cc", iface },
   ];
 
   it("parses macOS arp -a", () => {
@@ -42,7 +42,7 @@ describe("platform/arp", () => {
   it("parses Linux arp -a, including permanent entries", () => {
     assert.deepEqual(parseArp(LINUX_ARP), [
       ...expected("wlp2s0"),
-      { ip: "192.168.1.2", mac: "48:22:54:0b:d0:91", iface: "wlp2s0" },
+      { ip: "192.168.1.2", mac: "48:22:54:0a:bb:cd", iface: "wlp2s0" },
     ]);
   });
 });
@@ -185,11 +185,11 @@ describe("platform/bootstrap parsers", () => {
     const out = `
 Hardware Port: Ethernet Adapter (en3)
 Device: en3
-Ethernet Address: e2:ad:95:13:19:05
+Ethernet Address: e2:00:5e:00:53:05
 
 Hardware Port: Wi-Fi
 Device: en1
-Ethernet Address: fc:b2:14:8f:87:b9
+Ethernet Address: 00:00:5e:00:53:b9
 
 VLAN Configurations
 ===================`;

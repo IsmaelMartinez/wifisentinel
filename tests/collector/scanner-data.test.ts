@@ -11,9 +11,9 @@ import { pickIsolationTarget } from "../../src/collector/scanners/security-postu
 
 // Captured from `arp -a` on macOS: leading zeros dropped, multicast and
 // broadcast entries present alongside real hosts.
-const MACOS_ARP = `vodafone.powerhub (192.168.1.1) at 60:d8:a4:37:7e:2e on en0 ifscope [ethernet]
+const MACOS_ARP = `router.example (192.168.1.1) at 00:00:5e:00:53:01 on en0 ifscope [ethernet]
 ? (192.168.1.23) at 0:1b:63:84:45:e6 on en0 ifscope [ethernet]
-? (192.168.1.40) at 48:22:54:b:d0:90 on en0 ifscope [ethernet]
+? (192.168.1.40) at 48:22:54:a:bb:cc on en0 ifscope [ethernet]
 ? (192.168.1.77) at (incomplete) on en0 ifscope [ethernet]
 ? (192.168.1.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]
 mdns.mcast.net (224.0.0.251) at 1:0:5e:0:0:fb on en0 ifscope permanent [ethernet]
@@ -23,7 +23,7 @@ broadcasthost (255.255.255.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]`;
 describe("normaliseMac", () => {
   it("zero-pads, lowercases and converts dashes", () => {
     assert.equal(normaliseMac("0:1B:63:84:45:E6"), "00:1b:63:84:45:e6");
-    assert.equal(normaliseMac("48-22-54-B-D0-90"), "48:22:54:0b:d0:90");
+    assert.equal(normaliseMac("48-22-54-A-BB-CC"), "48:22:54:0a:bb:cc");
     assert.equal(normaliseMac("aa:bb:cc:dd:ee:ff"), "aa:bb:cc:dd:ee:ff");
   });
 
@@ -37,7 +37,7 @@ describe("normaliseMac", () => {
     assert.equal(isMulticastMac("1:0:5e:0:0:fb"), true);
     assert.equal(isMulticastMac("33:33:0:0:0:1"), true);
     assert.equal(isMulticastMac("ff:ff:ff:ff:ff:ff"), true);
-    assert.equal(isMulticastMac("60:d8:a4:37:7e:2e"), false);
+    assert.equal(isMulticastMac("00:00:5e:00:53:01"), false);
     assert.equal(isMulticastMac("unknown"), false);
   });
 });
@@ -49,7 +49,7 @@ describe("lookupVendor", () => {
 
   it("resolves macOS arp MACs with dropped leading zeros", async () => {
     assert.equal(await lookupVendor("0:1b:63:84:45:e6"), "Apple, Inc.");
-    assert.equal(await lookupVendor("48:22:54:b:d0:90"), "TP-Link Systems Inc");
+    assert.equal(await lookupVendor("48:22:54:a:bb:cc"), "TP-Link Systems Inc");
     // first entry of the file and an unassigned prefix
     assert.equal(await lookupVendor("00:00:00:00:00:01"), "XEROX CORPORATION");
     assert.equal(await lookupVendor("02:00:00:00:00:01"), undefined);
@@ -66,9 +66,9 @@ describe("ARP parsing for host discovery", () => {
     assert.deepEqual(
       entries.map((e) => [e.ip, e.mac]),
       [
-        ["192.168.1.1", "60:d8:a4:37:7e:2e"],
+        ["192.168.1.1", "00:00:5e:00:53:01"],
         ["192.168.1.23", "00:1b:63:84:45:e6"],
-        ["192.168.1.40", "48:22:54:0b:d0:90"],
+        ["192.168.1.40", "48:22:54:0a:bb:cc"],
       ],
     );
   });
@@ -164,7 +164,7 @@ describe("client isolation target", () => {
   });
 
   it("returns undefined when the local IP is unknown, since macOS lists this host as a permanent ARP entry", () => {
-    const own = parseArp("? (192.168.1.23) at a6:2c:10:3b:5f:f5 on en0 ifscope permanent [ethernet]");
+    const own = parseArp("? (192.168.1.23) at a6:bb:cc:dd:ee:f5 on en0 ifscope permanent [ethernet]");
     assert.equal(pickIsolationTarget(own, "192.168.1.1", "unknown"), undefined);
     assert.equal(pickIsolationTarget(own, "192.168.1.1"), undefined);
   });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { NetworkScanResult } from "./schema/scan-result.js";
 import { normaliseSecurity } from "./schema/security.js";
+import { sanitiseDeep } from "./sanitise.js";
 
 // A nearby AP as the phone exports it. `band` is phone-only colour — the CLI
 // `NearbyNetwork` shape has no band field, so the adapter drops it.
@@ -27,8 +28,13 @@ const NearbyNetworkImport = z.object({
  */
 export const AndroidScanImport = z.object({
   meta: z.object({
-    scanId: z.string(),
-    timestamp: z.string(),
+    // Both values name the stored file (`<timestamp>_<scanId>.json`) and the
+    // timestamp is printed in report titles, so a free string here is a path
+    // traversal and markup-injection vector for anyone who hands the user a
+    // crafted export. The app emits `UUID.randomUUID()` and
+    // `Instant.now().toString()` (LocalScanner.kt), which both fit.
+    scanId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1-64 letters, digits, '-' or '_'"),
+    timestamp: z.iso.datetime(),
     platform: z.literal("android"),
     partial: z.boolean().optional(),
     appVersion: z.string().optional(),
@@ -131,7 +137,9 @@ export function androidImportToScanResult(
   };
   const hasSpeed = Object.keys(speed).length > 0;
 
-  return {
+  // SSIDs, hostnames and the rest are attacker-influenced text from a file the
+  // user was handed; strip terminal control characters on the way in.
+  return sanitiseDeep<NetworkScanResult>({
     meta: {
       scanId: input.meta.scanId,
       timestamp: input.meta.timestamp,
@@ -240,5 +248,5 @@ export function androidImportToScanResult(
       topDestinations: [],
     },
     ...(hasSpeed ? { speed } : {}),
-  };
+  });
 }

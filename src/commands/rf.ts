@@ -3,6 +3,7 @@ import chalk from "chalk";
 import type { Command } from "commander";
 import { parsePositiveInt } from "./options.js";
 import { scanWifi } from "../collector/scanners/wifi.scanner.js";
+import { sanitiseDeep } from "../collector/sanitise.js";
 import { analyseRF } from "../analyser/rf/index.js";
 import { renderRFReport } from "../reporter/rf.reporter.js";
 import { loadScan, loadScans, listScans, type IndexEntry } from "../store/index.js";
@@ -120,8 +121,9 @@ export function registerRFCommand(program: Command): void {
           return;
         }
 
-        // Live RF scan
-        const wifi = await scanWifi();
+        // Live RF scan. SSIDs come from whoever is broadcasting nearby, so
+        // strip terminal control characters before analysis and printing.
+        const wifi = sanitiseDeep(await scanWifi());
 
         let baseline: { wifi: typeof wifi; meta: { scanId: string; timestamp: string } } | undefined;
         if (opts.compare) {

@@ -86,12 +86,12 @@ Address: 142.250.187.206`;
 describe("host-discovery: traceroute", () => {
   it("parses hops and skips timeouts", () => {
     const out = `traceroute to 8.8.8.8 (8.8.8.8), 5 hops max, 40 byte packets
- 1  vodafone.powerhub (192.168.1.1)  3.210 ms
+ 1  router.example (192.168.1.1)  3.210 ms
  2  10.0.0.1 (10.0.0.1)  9.875 ms
  3  *
  4  dns.google (8.8.8.8)  14.022 ms`;
     assert.deepEqual(parseTraceroute(out), [
-      { ip: "192.168.1.1", hostname: "vodafone.powerhub", latencyMs: 3.21 },
+      { ip: "192.168.1.1", hostname: "router.example", latencyMs: 3.21 },
       { ip: "10.0.0.1", hostname: undefined, latencyMs: 9.875 },
       { ip: "8.8.8.8", hostname: "dns.google", latencyMs: 14.022 },
     ]);
@@ -180,7 +180,7 @@ udp4       0      0  *.5353                 *.*`;
 
 describe("intrusion-detection: suspicious host sweep", () => {
   it("flags several new sequential hosts between ARP snapshots", () => {
-    const before = new Map([["192.168.1.1", "60:d8:a4:37:7e:2e"]]);
+    const before = new Map([["192.168.1.1", "00:00:5e:00:53:01"]]);
     const after = new Map([
       ...before,
       ["192.168.1.50", "aa:bb:cc:00:00:50"],
@@ -193,7 +193,7 @@ describe("intrusion-detection: suspicious host sweep", () => {
   });
 
   it("ignores a single new host", () => {
-    const before = new Map([["192.168.1.1", "60:d8:a4:37:7e:2e"]]);
+    const before = new Map([["192.168.1.1", "00:00:5e:00:53:01"]]);
     const after = new Map([...before, ["192.168.1.77", "aa:bb:cc:00:00:77"]]);
     assert.deepEqual(detectSuspiciousHosts(before, after), []);
   });

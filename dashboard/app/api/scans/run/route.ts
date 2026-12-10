@@ -82,7 +82,7 @@ export async function POST(request: NextRequest) {
         }
       };
 
-      const child = spawn("npx", ["tsx", ...args], {
+      const child = spawn("npx", ["--no-install", "tsx", ...args], {
         cwd: cliDir,
         stdio: ["ignore", "pipe", "pipe"],
       });

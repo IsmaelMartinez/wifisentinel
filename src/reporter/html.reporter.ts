@@ -81,7 +81,7 @@ export function renderHtmlReport(stored: StoredScan): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WiFi Sentinel Report — ${esc(scan.wifi.ssid ?? "(hidden)")} — ${scan.meta.timestamp.split("T")[0]}</title>
+<title>WiFi Sentinel Report — ${esc(scan.wifi.ssid ?? "(hidden)")} — ${esc(scan.meta.timestamp.split("T")[0])}</title>
 <style>
   :root{--bg:#0a0a0a;--fg:#fafafa;--card:#18181b;--border:#27272a;--muted:#a1a1aa;--green:#22c55e;--yellow:#eab308;--red:#ef4444}
   *{margin:0;padding:0;box-sizing:border-box}

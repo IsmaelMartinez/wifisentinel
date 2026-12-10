@@ -79,6 +79,43 @@ describe("AndroidScanImport schema", () => {
     assert.equal(AndroidScanImport.safeParse(bad).success, false);
   });
 
+  it("accepts the timestamp shapes Instant.toString() emits", () => {
+    for (const timestamp of [
+      "2026-07-01T10:00:00Z",
+      "2026-07-01T10:00:00.123Z",
+      "2026-07-01T10:00:00.123456Z",
+      "2026-07-01T10:00:00.123456789Z",
+    ]) {
+      const ok = AndroidScanImport.safeParse({
+        meta: { scanId: "11111111-2222-3333-4444-555555555555", timestamp, platform: "android" },
+      });
+      assert.equal(ok.success, true, timestamp);
+    }
+  });
+
+  it("rejects a timestamp that is not an ISO datetime", () => {
+    for (const timestamp of [
+      "../../../.config/evil/x",
+      "</title><script>alert(1)</script>T",
+      "2026-07-01",
+      "t",
+    ]) {
+      const bad = AndroidScanImport.safeParse({
+        meta: { scanId: "abc", timestamp, platform: "android" },
+      });
+      assert.equal(bad.success, false, timestamp);
+    }
+  });
+
+  it("rejects a scanId with path or markup characters", () => {
+    for (const scanId of ["../../x", "a/b", "a.b", "<script>", "", "x".repeat(65)]) {
+      const bad = AndroidScanImport.safeParse({
+        meta: { scanId, timestamp: "2026-07-01T10:00:00.000Z", platform: "android" },
+      });
+      assert.equal(bad.success, false, scanId);
+    }
+  });
+
   it("rejects missing scanId", () => {
     const bad = { meta: { timestamp: "t", platform: "android" } };
     assert.equal(AndroidScanImport.safeParse(bad).success, false);
