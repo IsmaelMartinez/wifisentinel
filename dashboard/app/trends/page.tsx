@@ -39,11 +39,19 @@ export default function TrendsPage() {
   const excluded = loaded.length - plotted.length;
   const showingPartial =
     plotted.length > 0 && isPartialSource(plotted[0].stored.scan.meta);
+  // The phone-specific caveats only hold when every plotted point came from
+  // the Android companion; other partial sources (the headless sensor) get
+  // the neutral wording.
+  const allAndroid = plotted.every(
+    (p) => p.stored.scan.meta.platform === "android",
+  );
   const sourceNote =
     excluded > 0
       ? `${excluded} scan${excluded === 1 ? "" : "s"} from a different source excluded to keep the series comparable.`
       : showingPartial
-        ? "Series are partial Android imports — points reflect the phone's limited view (weaker radio, nearby APs capped at 25)."
+        ? allAndroid
+          ? "Series are partial Android imports — points reflect the phone's limited view (weaker radio, nearby APs capped at 25)."
+          : "Series are partial imports — points reflect the importing source's limited view."
         : null;
 
   const securityData = plotted.map(({ entry }) => ({

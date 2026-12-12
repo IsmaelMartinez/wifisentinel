@@ -103,7 +103,7 @@ wifisentinel recon example.com
 | `diff <id1> <id2>` | Compare two saved scans |
 | `schedule` | Configure scheduled scanning via launchd/cron |
 | `recon-history` | List saved recon results |
-| `import <path>` | Import a scan exported by the Android companion app |
+| `import <path>` | Import a scan exported by the Android companion app or a headless sensor |
 
 ### `scan` / `analyse` options
 

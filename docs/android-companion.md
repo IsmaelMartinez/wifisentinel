@@ -182,6 +182,51 @@ wifisentinel import wifisentinel-scan.json
 wifisentinel history        # the imported scan appears, flagged partial
 ```
 
+### Headless sensor exports
+
+The same import path accepts exports from a headless always-on sensor: a
+separate program that scans on a schedule and writes the same relaxed JSON
+shape, with `meta.platform: "sensor"`. Every field of the Android export is
+accepted unchanged; a sensor can additionally send `hosts[].mac` and
+`network.gatewayMac`, because unlike the phone it can read the neighbour
+table. Only `meta.scanId`, `meta.timestamp` and `meta.platform` are required.
+
+```json
+{
+  "meta": {
+    "scanId": "sensor-0001",
+    "timestamp": "2026-07-02T10:00:00Z",
+    "platform": "sensor",
+    "appVersion": "0.1.0"
+  },
+  "wifi": {
+    "ssid": "ExampleNet",
+    "bssid": "02:00:00:00:00:fe",
+    "security": "WPA2",
+    "channel": 6,
+    "band": "2.4 GHz",
+    "signal": -48
+  },
+  "network": {
+    "ip": "192.0.2.50",
+    "gatewayIp": "192.0.2.1",
+    "gatewayMac": "02:00:00:00:00:ff",
+    "dnsServers": ["192.0.2.1"]
+  },
+  "hosts": [
+    { "ip": "192.0.2.10", "mac": "02:00:00:00:00:01", "hostname": "printer.example", "openPorts": [631] }
+  ]
+}
+```
+
+MACs are normalised on import (lowercase, colon-separated, zero-padded); a
+missing or malformed one becomes the `"unknown"` sentinel rather than
+rejecting the scan. The record is stored with `meta.platform: "sensor"`,
+`meta.partial: true` and a hostname of `sensor (<appVersion>)`. Because its
+hosts carry real MACs, a sensor import does contribute to the `devices`
+presence timelines, unlike a phone import. `wifisentinel import` reads the
+source from the file; `--source android|sensor` asserts the one you expect.
+
 Explicit follow-ups we are **not** doing in the first pass:
 
 - No LAN HTTP server on the Mac.

@@ -2,6 +2,25 @@ import { z } from "zod";
 import type { NetworkScanResult } from "./schema/scan-result.js";
 import { normaliseSecurity } from "./schema/security.js";
 import { sanitiseDeep } from "./sanitise.js";
+import { isValidMac, normaliseMac } from "./mac.js";
+
+/**
+ * Sources whose exports this import path accepts: the Android companion app
+ * and the headless always-on sensor. Both emit the same relaxed JSON shape
+ * and name themselves in `meta.platform`.
+ */
+export const COMPANION_PLATFORMS = ["android", "sensor"] as const;
+export type CompanionPlatform = (typeof COMPANION_PLATFORMS)[number];
+
+/**
+ * A MAC as a companion source reports it, in the collector's normalised form
+ * (see `normaliseMac`), or the "unknown" sentinel when it is absent or not a
+ * well-formed six-octet address. The phone cannot read ARP so never sends
+ * one; the sensor does.
+ */
+function importedMac(mac: string | null | undefined): string {
+  return mac && isValidMac(mac) ? normaliseMac(mac) : "unknown";
+}
 
 // A nearby AP as the phone exports it. `band` is phone-only colour — the CLI
 // `NearbyNetwork` shape has no band field, so the adapter drops it.
@@ -25,6 +44,12 @@ const NearbyNetworkImport = z.object({
  * a full `NetworkScanResult` with honest sentinels for the missing fields, and
  * flags `meta.partial = true` so downstream consumers know not to read the
  * absent sections as real measurements.
+ *
+ * Despite the name, this schema covers companion sources generally: the
+ * headless always-on sensor emits the same shape with
+ * `meta.platform: "sensor"`, plus a `mac` per host and an optional
+ * `network.gatewayMac` (it can read the neighbour table; the phone cannot).
+ * `CompanionScanImport` is the source-neutral alias.
  */
 export const AndroidScanImport = z.object({
   meta: z.object({
@@ -35,7 +60,7 @@ export const AndroidScanImport = z.object({
     // `Instant.now().toString()` (LocalScanner.kt), which both fit.
     scanId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "must be 1-64 letters, digits, '-' or '_'"),
     timestamp: z.iso.datetime(),
-    platform: z.literal("android"),
+    platform: z.enum(COMPANION_PLATFORMS),
     partial: z.boolean().optional(),
     appVersion: z.string().optional(),
   }),
@@ -67,6 +92,9 @@ export const AndroidScanImport = z.object({
     .object({
       ip: z.string().nullable().optional(),
       gatewayIp: z.string().nullable().optional(),
+      // Sensor only. Normalised on import; a malformed value degrades to the
+      // "unknown" sentinel rather than rejecting the scan.
+      gatewayMac: z.string().nullable().optional(),
       dnsServers: z.array(z.string()).optional(),
       vpnActive: z.boolean().optional(),
     })
@@ -76,6 +104,9 @@ export const AndroidScanImport = z.object({
     .array(
       z.object({
         ip: z.string(),
+        // Sensor only — this is what lets `devices` track the host across
+        // scans. Normalised on import; malformed values become "unknown".
+        mac: z.string().nullable().optional(),
         hostname: z.string().nullable().optional(),
         serviceType: z.string().nullable().optional(),
         openPorts: z.array(z.number()).optional(),
@@ -102,8 +133,13 @@ export const AndroidScanImport = z.object({
 
 export type AndroidScanImport = z.infer<typeof AndroidScanImport>;
 
+/** Source-neutral alias for {@link AndroidScanImport}. */
+export const CompanionScanImport = AndroidScanImport;
+export type CompanionScanImport = AndroidScanImport;
+
 /**
- * Expand an Android companion export into a full `NetworkScanResult`. Fields the
+ * Expand a companion export (Android app or headless sensor) into a full
+ * `NetworkScanResult`; `meta.platform` and `meta.hostname` name the source. Fields the
  * phone cannot measure are set to explicit sentinels ("unknown", 0, false, or
  * an empty collection) and the optional deep-scan sections (traffic, hidden
  * devices, intrusion, deauth) are omitted entirely. The always-on latency
@@ -145,9 +181,9 @@ export function androidImportToScanResult(
       timestamp: input.meta.timestamp,
       duration: 0,
       hostname: input.meta.appVersion
-        ? `android (${input.meta.appVersion})`
-        : "android",
-      platform: "android",
+        ? `${input.meta.platform} (${input.meta.appVersion})`
+        : input.meta.platform,
+      platform: input.meta.platform,
       partial: true,
       toolchain: {},
     },
@@ -203,7 +239,7 @@ export function androidImportToScanResult(
       subnet: "unknown",
       gateway: {
         ip: network?.gatewayIp ?? "unknown",
-        mac: "unknown",
+        mac: importedMac(network?.gatewayMac),
       },
       topology: { doubleNat: false, hops: [] },
       dns: {
@@ -215,7 +251,7 @@ export function androidImportToScanResult(
       },
       hosts: (input.hosts ?? []).map((h) => ({
         ip: h.ip,
-        mac: "unknown",
+        mac: importedMac(h.mac),
         ...(h.hostname ? { hostname: h.hostname } : {}),
         ports: (h.openPorts ?? []).map((port) => ({
           port,
@@ -227,7 +263,7 @@ export function androidImportToScanResult(
     localServices: [],
     security: {
       firewall: {
-        // Android exposes no host firewall state to apps: unknown, not off.
+        // Companion sources report no host firewall state: unknown, not off.
         enabled: null,
         stealthMode: false,
         autoAllowSigned: false,
@@ -250,3 +286,6 @@ export function androidImportToScanResult(
     ...(hasSpeed ? { speed } : {}),
   });
 }
+
+/** Source-neutral alias for {@link androidImportToScanResult}. */
+export const companionImportToScanResult = androidImportToScanResult;
