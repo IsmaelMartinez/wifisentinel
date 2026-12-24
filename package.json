@@ -44,7 +44,7 @@
     "cli-table3": "^0.6.5",
     "commander": "^15.1.0",
     "figures": "^6.1.0",
-    "listr2": "^11.4.1",
+    "listr2": "^12.1.0",
     "log-update": "^8.0.0",
     "oui-data": "^2.1.77",
     "terminal-link": "^5.0.0",
@@ -59,7 +59,7 @@
     "typescript-eslint": "^8.75.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.24.0 || ^24.24.0 || >=26.15.0"
   },
   "overrides": {
     "@opentelemetry/otlp-transformer": {
