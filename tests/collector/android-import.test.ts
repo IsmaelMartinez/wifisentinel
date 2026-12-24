@@ -671,6 +671,27 @@ describe("sensor imports", () => {
     assert.equal(gone.currentlyPresent, false);
   });
 
+  it("counts a device with several IPs once per scan", () => {
+    const input = {
+      ...sensorExport,
+      hosts: [
+        { ip: "192.0.2.10", mac: "02:00:00:00:00:01", hostname: "nas.example" },
+        { ip: "192.0.2.11", mac: "02-00-00-00-00-01", hostname: "nas-backup.example" },
+      ],
+    };
+    const report = buildPresenceReport([
+      { scan: androidImportToScanResult(AndroidScanImport.parse(input)) } as unknown as StoredScan,
+    ]);
+
+    assert.equal(report.devices.length, 1);
+    const [nas] = report.devices;
+    assert.equal(nas.scanCount, 1);
+    assert.equal(nas.presenceRatio, 1);
+    assert.equal(nas.sessions[0].scanCount, 1);
+    assert.deepEqual(nas.ips, ["192.0.2.10", "192.0.2.11"]);
+    assert.deepEqual(nas.hostnames, ["nas.example", "nas-backup.example"]);
+  });
+
   it("contributes no devices from an Android import", () => {
     const report = buildPresenceReport([
       { scan: androidImportToScanResult(fullExport) } as unknown as StoredScan,
