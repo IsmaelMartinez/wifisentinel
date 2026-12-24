@@ -94,7 +94,7 @@ export const AndroidScanImport = z.object({
       gatewayIp: z.string().nullable().optional(),
       // Sensor only. Normalised on import; a malformed value degrades to the
       // "unknown" sentinel rather than rejecting the scan.
-      gatewayMac: z.string().nullable().optional(),
+      gatewayMac: z.string().nullable().optional().catch(undefined),
       dnsServers: z.array(z.string()).optional(),
       vpnActive: z.boolean().optional(),
     })
@@ -106,7 +106,7 @@ export const AndroidScanImport = z.object({
         ip: z.string(),
         // Sensor only — this is what lets `devices` track the host across
         // scans. Normalised on import; malformed values become "unknown".
-        mac: z.string().nullable().optional(),
+        mac: z.string().nullable().optional().catch(undefined),
         hostname: z.string().nullable().optional(),
         serviceType: z.string().nullable().optional(),
         openPorts: z.array(z.number()).optional(),

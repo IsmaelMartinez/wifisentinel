@@ -613,6 +613,19 @@ describe("sensor imports", () => {
     }
   });
 
+  it("keeps the scan when a MAC is not even a string", () => {
+    const result = androidImportToScanResult(
+      AndroidScanImport.parse({
+        ...sensorExport,
+        network: { ...sensorExport.network, gatewayMac: 123 },
+        hosts: [{ ip: "192.0.2.10", mac: { a: 1 } }],
+      }),
+    );
+    assert.equal(result.network.gateway.mac, "unknown");
+    assert.equal(result.network.hosts[0].mac, "unknown");
+    assert.equal(result.network.hosts[0].ip, "192.0.2.10");
+  });
+
   it("leaves Android exports without MACs on the unknown sentinel", () => {
     const result = androidImportToScanResult(fullExport);
     assert.equal(result.meta.hostname, "android (1.0.0)");

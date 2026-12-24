@@ -7,7 +7,7 @@ import { sanitiseDeep } from "../collector/sanitise.js";
 import { analyseRF } from "../analyser/rf/index.js";
 import { renderRFReport } from "../reporter/rf.reporter.js";
 import { loadScan, loadScans, listScans, type IndexEntry } from "../store/index.js";
-import { partialTrendNote, sourceCell, splitBySource } from "../store/source.js";
+import { largestSource, partialTrendNote, sourceCell, splitBySource } from "../store/source.js";
 import { pad } from "../reporter/render-helpers.js";
 
 interface TrendScan {
@@ -57,7 +57,7 @@ function renderSignalTrend(entries: IndexEntry[], scans: TrendScan[]): string {
   // radio and caps its nearby-AP list at 25, so first/last deltas across a
   // mixed history would measure the source swap, not the network.
   const { full, partial } = splitBySource(scans, (s) => s.meta);
-  const comparable = full.length > 0 ? full : scans;
+  const comparable = full.length > 0 ? full : largestSource(partial, (s) => s.meta);
   if (comparable.length >= 2) {
     // Both `entries` and `scans` are newest-first here.
     const first = comparable[comparable.length - 1].wifi;
@@ -72,7 +72,7 @@ function renderSignalTrend(entries: IndexEntry[], scans: TrendScan[]): string {
 
     lines.push("  " + chalk.dim("─".repeat(66)));
     lines.push(`  Signal: ${signalDir}  SNR: ${snrDir}  Nearby APs: ${nearbyDir}`);
-    const note = partialTrendNote(full.length, partial.length);
+    const note = partialTrendNote(full.length, partial.length, comparable.map((s) => s.meta));
     if (note) lines.push(chalk.dim("  " + note));
   } else if (scans.length >= 2 && partial.length > 0) {
     lines.push("  " + chalk.dim("─".repeat(66)));
