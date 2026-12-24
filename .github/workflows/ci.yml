@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
+          # The runner's cached Node can be older than the minimum in package.json.
+          check-latest: true
           cache: npm
 
       - name: Install CLI dependencies

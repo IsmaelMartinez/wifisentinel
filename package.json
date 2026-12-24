@@ -59,7 +59,7 @@
     "typescript-eslint": "^8.75.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.24.0 || ^24.24.0 || >=26.15.0"
   },
   "overrides": {
     "@opentelemetry/otlp-transformer": {

@@ -22,7 +22,7 @@ Multi-persona WiFi and network security analyser with compliance scoring, RF int
 
 ## Requirements
 
-- Node.js >= 22
+- Node.js 22.24+, 24.24+ or 26.15+
 - macOS or Linux (WiFi scanning uses platform-native tools)
 
 Optional system tools (used when available, gracefully degraded otherwise):
