@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   isKnownSource,
   isPartialSource,
+  largestSource,
   partialTrendNote,
   sourceCell,
   splitBySource,
@@ -60,7 +61,16 @@ describe("partialTrendNote", () => {
   });
 
   it("flags the phone's limited view for an all-partial history", () => {
-    assert.match(partialTrendNote(0, 4)!, /phone's limited view/);
+    const phone = { platform: "android", partial: true };
+    const note = partialTrendNote(0, 2, [phone, phone])!;
+    assert.match(note, /phone's limited view/);
+    assert.doesNotMatch(note, /excluded/);
+  });
+
+  it("names a sensor history and counts the imports left out", () => {
+    const sensor = { platform: "sensor", partial: true };
+    const note = partialTrendNote(0, 3, [sensor, sensor])!;
+    assert.match(note, /sensor source's limited view; 1 from another source excluded/);
   });
 });
 
@@ -82,5 +92,24 @@ describe("splitBySource", () => {
     const { full, partial } = splitBySource([], () => ({}));
     assert.deepEqual(full, []);
     assert.deepEqual(partial, []);
+  });
+});
+
+describe("largestSource", () => {
+  const android = { platform: "android", partial: true };
+  const sensor = { platform: "sensor", partial: true };
+
+  it("keeps only the best-represented platform, in order", () => {
+    const items = [{ id: 1, ...sensor }, { id: 2, ...android }, { id: 3, ...sensor }];
+    assert.deepEqual(largestSource(items, (i) => i).map((i) => i.id), [1, 3]);
+  });
+
+  it("breaks a tie the same way in either order", () => {
+    assert.deepEqual(largestSource([sensor, android], (i) => i), [android]);
+    assert.deepEqual(largestSource([android, sensor], (i) => i), [android]);
+  });
+
+  it("returns nothing for empty input", () => {
+    assert.deepEqual(largestSource([], () => ({})), []);
   });
 });

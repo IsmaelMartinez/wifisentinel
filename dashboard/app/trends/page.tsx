@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TrendChart } from "@/components/trend-chart";
 import { EmptyState } from "@/components/empty-state";
 import { getScans, getScan } from "@/lib/store";
-import { isPartialSource, splitBySource } from "@wifisentinel/store/source.js";
+import { isPartialSource, largestSource, splitBySource } from "@wifisentinel/store/source.js";
 
 export const dynamic = "force-dynamic";
 
@@ -33,17 +33,22 @@ export default function TrendsPage() {
   // weaker radio and caps nearby APs at 25, so blending sources makes every
   // series oscillate with the source rather than the network. Never blend:
   // plot the full CLI scans when there are enough to chart, otherwise the
-  // partial imports on their own (an all-phone history is self-consistent).
+  // partial imports from the best-represented source on its own (a phone and
+  // a fixed sensor are not comparable with each other either).
   const { full, partial } = splitBySource(loaded, (p) => p.stored.scan.meta);
-  const plotted = full.length >= 2 ? full : partial;
+  const plotted = full.length >= 2 ? full : largestSource(partial, (p) => p.stored.scan.meta);
   const excluded = loaded.length - plotted.length;
   const showingPartial =
     plotted.length > 0 && isPartialSource(plotted[0].stored.scan.meta);
+  // Partial series come from one source, so the first point speaks for all.
+  const allAndroid = plotted[0]?.stored.scan.meta.platform === "android";
   const sourceNote =
     excluded > 0
       ? `${excluded} scan${excluded === 1 ? "" : "s"} from a different source excluded to keep the series comparable.`
       : showingPartial
-        ? "Series are partial Android imports — points reflect the phone's limited view (weaker radio, nearby APs capped at 25)."
+        ? allAndroid
+          ? "Series are partial Android imports — points reflect the phone's limited view (weaker radio, nearby APs capped at 25)."
+          : "Series are partial imports — points reflect the importing source's limited view."
         : null;
 
   const securityData = plotted.map(({ entry }) => ({

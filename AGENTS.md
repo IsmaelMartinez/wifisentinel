@@ -51,7 +51,7 @@ Core reporters: `terminal.reporter.ts` produces coloured ASCII output with a sco
 
 ### `src/commands/` — Additional CLI commands
 
-Beyond `scan` / `analyse` (registered directly in `cli.ts`), each file in `src/commands/` registers one sub-command on the Commander program: `history`, `diff`, `trend`, `schedule`, `rf`, `export`, `recon`, `recon-history`, `watch` (continuous monitoring), `devices` (per-MAC presence timelines aggregated from scan history), `import` (loads an Android companion export, validates it with `AndroidScanImport`, maps it onto a partial `NetworkScanResult` via `src/collector/android-import.ts`, then scores and saves it).
+Beyond `scan` / `analyse` (registered directly in `cli.ts`), each file in `src/commands/` registers one sub-command on the Commander program: `history`, `diff`, `trend`, `schedule`, `rf`, `export`, `recon`, `recon-history`, `watch` (continuous monitoring), `devices` (per-MAC presence timelines aggregated from scan history), `import` (loads an Android companion or headless sensor export, validates it with `AndroidScanImport`, maps it onto a partial `NetworkScanResult` via `src/collector/android-import.ts`, then scores and saves it).
 
 ### `src/store/` — Scan persistence
 

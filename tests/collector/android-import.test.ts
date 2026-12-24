@@ -2,8 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   AndroidScanImport,
+  CompanionScanImport,
   androidImportToScanResult,
+  companionImportToScanResult,
 } from "../../src/collector/android-import.js";
+import { buildPresenceReport } from "../../src/analyser/devices/tracker.js";
+import type { StoredScan } from "../../src/store/types.js";
 import { NetworkScanResult } from "../../src/collector/schema/scan-result.js";
 import { scoreAllStandards } from "../../src/analyser/standards/index.js";
 import { analyseAllPersonas } from "../../src/analyser/personas/index.js";
@@ -512,5 +516,186 @@ describe("androidImportToScanResult", () => {
     const result = androidImportToScanResult(fullExport);
     assert.doesNotThrow(() => scoreAllStandards(result));
     assert.doesNotThrow(() => analyseAllPersonas(result));
+  });
+});
+
+// The headless always-on sensor emits the same relaxed shape as the phone,
+// plus a MAC per host and for the gateway. All identifiers are synthetic.
+const sensorExport = {
+  meta: {
+    scanId: "sensor-0001",
+    timestamp: "2026-07-02T10:00:00.000Z",
+    platform: "sensor" as const,
+    partial: true,
+    appVersion: "0.1.0",
+  },
+  wifi: {
+    ssid: "ExampleNet",
+    bssid: "02:00:00:00:00:fe",
+    security: "WPA2",
+    channel: 6,
+    band: "2.4 GHz",
+    signal: -48,
+  },
+  network: {
+    ip: "192.0.2.50",
+    gatewayIp: "192.0.2.1",
+    gatewayMac: "02-00-00-00-00-FF",
+    dnsServers: ["192.0.2.1"],
+    vpnActive: false,
+  },
+  hosts: [
+    { ip: "192.0.2.10", mac: "02:00:00:00:00:01", hostname: "printer.example", openPorts: [631] },
+    // Upper case, dash-separated and with a stripped leading zero.
+    { ip: "192.0.2.11", mac: "02-00-00-0-00-0A" },
+    { ip: "192.0.2.12", mac: "not-a-mac" },
+    { ip: "192.0.2.13" },
+  ],
+};
+
+describe("sensor imports", () => {
+  it("accepts a sensor export", () => {
+    assert.equal(AndroidScanImport.safeParse(sensorExport).success, true);
+  });
+
+  it("accepts a minimal sensor export with only required meta", () => {
+    const minimal = {
+      meta: { scanId: "s1", timestamp: "2026-07-02T10:00:00.000Z", platform: "sensor" },
+    };
+    assert.equal(AndroidScanImport.safeParse(minimal).success, true);
+  });
+
+  it("still rejects unknown platform strings", () => {
+    for (const platform of ["linux", "ios", "Sensor", "", "sensor "]) {
+      const bad = { ...sensorExport, meta: { ...sensorExport.meta, platform } };
+      assert.equal(AndroidScanImport.safeParse(bad).success, false, JSON.stringify(platform));
+    }
+  });
+
+  it("expands into a schema-valid partial scan named after the source", () => {
+    const result = androidImportToScanResult(AndroidScanImport.parse(sensorExport));
+    assert.doesNotThrow(() => NetworkScanResult.parse(result));
+    assert.equal(result.meta.platform, "sensor");
+    assert.equal(result.meta.partial, true);
+    assert.equal(result.meta.hostname, "sensor (0.1.0)");
+    assert.equal(result.wifi.ssid, "ExampleNet");
+    assert.equal(result.network.gateway.ip, "192.0.2.1");
+  });
+
+  it("names the source without a version when appVersion is absent", () => {
+    const meta = { ...sensorExport.meta, appVersion: undefined };
+    const result = androidImportToScanResult(AndroidScanImport.parse({ ...sensorExport, meta }));
+    assert.equal(result.meta.hostname, "sensor");
+  });
+
+  it("carries host MACs across in the collector's normalised form", () => {
+    const result = androidImportToScanResult(AndroidScanImport.parse(sensorExport));
+    assert.deepEqual(
+      result.network.hosts.map((h) => h.mac),
+      ["02:00:00:00:00:01", "02:00:00:00:00:0a", "unknown", "unknown"],
+    );
+  });
+
+  it("maps and normalises the gateway MAC", () => {
+    const result = androidImportToScanResult(AndroidScanImport.parse(sensorExport));
+    assert.equal(result.network.gateway.mac, "02:00:00:00:00:ff");
+  });
+
+  it("keeps the unknown sentinel for a missing or malformed gateway MAC", () => {
+    for (const gatewayMac of [undefined, null, "garbage"]) {
+      const result = androidImportToScanResult(
+        AndroidScanImport.parse({
+          ...sensorExport,
+          network: { ...sensorExport.network, gatewayMac },
+        }),
+      );
+      assert.equal(result.network.gateway.mac, "unknown");
+    }
+  });
+
+  it("keeps the scan when a MAC is not even a string", () => {
+    const result = androidImportToScanResult(
+      AndroidScanImport.parse({
+        ...sensorExport,
+        network: { ...sensorExport.network, gatewayMac: 123 },
+        hosts: [{ ip: "192.0.2.10", mac: { a: 1 } }],
+      }),
+    );
+    assert.equal(result.network.gateway.mac, "unknown");
+    assert.equal(result.network.hosts[0].mac, "unknown");
+    assert.equal(result.network.hosts[0].ip, "192.0.2.10");
+  });
+
+  it("leaves Android exports without MACs on the unknown sentinel", () => {
+    const result = androidImportToScanResult(fullExport);
+    assert.equal(result.meta.hostname, "android (1.0.0)");
+    assert.ok(result.network.hosts.every((h) => h.mac === "unknown"));
+    assert.equal(result.network.gateway.mac, "unknown");
+  });
+
+  it("exposes source-neutral aliases", () => {
+    assert.equal(CompanionScanImport, AndroidScanImport);
+    assert.equal(companionImportToScanResult, androidImportToScanResult);
+  });
+
+  it("produces a result the analyser and standards scorers accept", () => {
+    const result = androidImportToScanResult(AndroidScanImport.parse(sensorExport));
+    assert.doesNotThrow(() => scoreAllStandards(result));
+    assert.doesNotThrow(() => analyseAllPersonas(result));
+  });
+
+  it("feeds sensor hosts into the devices presence timelines", () => {
+    const stored = (input: unknown): StoredScan =>
+      ({ scan: androidImportToScanResult(AndroidScanImport.parse(input)) }) as unknown as StoredScan;
+
+    const second = {
+      ...sensorExport,
+      meta: { ...sensorExport.meta, scanId: "sensor-0002", timestamp: "2026-07-02T10:10:00.000Z" },
+      // The printer is still there, reported with different formatting; the
+      // second host has gone.
+      hosts: [{ ip: "192.0.2.10", mac: "02-00-00-00-00-01" }],
+    };
+    const report = buildPresenceReport([stored(sensorExport), stored(second)]);
+
+    assert.equal(report.totalScans, 2);
+    assert.deepEqual(
+      report.devices.map((d) => d.mac).sort(),
+      ["02:00:00:00:00:01", "02:00:00:00:00:0a"],
+    );
+    const printer = report.devices.find((d) => d.mac === "02:00:00:00:00:01")!;
+    assert.equal(printer.scanCount, 2);
+    assert.equal(printer.currentlyPresent, true);
+    assert.equal(printer.sessions.length, 1);
+    const gone = report.devices.find((d) => d.mac === "02:00:00:00:00:0a")!;
+    assert.equal(gone.scanCount, 1);
+    assert.equal(gone.currentlyPresent, false);
+  });
+
+  it("counts a device with several IPs once per scan", () => {
+    const input = {
+      ...sensorExport,
+      hosts: [
+        { ip: "192.0.2.10", mac: "02:00:00:00:00:01", hostname: "nas.example" },
+        { ip: "192.0.2.11", mac: "02-00-00-00-00-01", hostname: "nas-backup.example" },
+      ],
+    };
+    const report = buildPresenceReport([
+      { scan: androidImportToScanResult(AndroidScanImport.parse(input)) } as unknown as StoredScan,
+    ]);
+
+    assert.equal(report.devices.length, 1);
+    const [nas] = report.devices;
+    assert.equal(nas.scanCount, 1);
+    assert.equal(nas.presenceRatio, 1);
+    assert.equal(nas.sessions[0].scanCount, 1);
+    assert.deepEqual(nas.ips, ["192.0.2.10", "192.0.2.11"]);
+    assert.deepEqual(nas.hostnames, ["nas.example", "nas-backup.example"]);
+  });
+
+  it("contributes no devices from an Android import", () => {
+    const report = buildPresenceReport([
+      { scan: androidImportToScanResult(fullExport) } as unknown as StoredScan,
+    ]);
+    assert.equal(report.devices.length, 0);
   });
 });

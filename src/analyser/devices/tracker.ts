@@ -98,6 +98,8 @@ export function buildPresenceReport(
       if (!host.mac) continue;
       const mac = normaliseMac(host.mac);
       if (!isTrackableMac(mac)) continue;
+      // One device can hold several IPs in a scan; count it once.
+      const firstInScan = !presentMacs.has(mac);
       presentMacs.add(mac);
 
       let device = deviceMap.get(mac);
@@ -120,7 +122,6 @@ export function buildPresenceReport(
       }
 
       device.lastSeen = ts;
-      device.scanCount++;
       if (host.hostname) device.hostnames.add(host.hostname);
       if (host.vendor) device.vendors.add(host.vendor);
       if (host.ip) device.ips.add(host.ip);
@@ -128,6 +129,8 @@ export function buildPresenceReport(
       if (host.isCamera) device.isCamera = true;
       if (isLatest) device.currentlyPresent = true;
 
+      if (!firstInScan) continue;
+      device.scanCount++;
       if (device.openSession) {
         device.openSession.end = ts;
         device.openSession.scanCount++;

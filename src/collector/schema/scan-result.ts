@@ -68,9 +68,12 @@ export const NetworkScanResult = z.object({
     timestamp: z.string(),
     duration: z.number(),
     hostname: z.string(),
-    platform: z.enum(["darwin", "linux", "win32", "android"]),
+    // "android" and "sensor" are imported companion sources (see
+    // android-import.ts); the rest are hosts the CLI itself scanned from.
+    platform: z.enum(["darwin", "linux", "win32", "android", "sensor"]),
     // Set when the scan does not carry the full CLI shape — e.g. imported
-    // from the Android companion, which can only observe a subset of fields.
+    // from the Android companion or the headless sensor, which can only
+    // observe a subset of fields.
     partial: z.boolean().optional(),
     toolchain: z.record(z.string(), z.string().nullable()),
   }),
